@@ -4,3 +4,4 @@
 *.s19 -text
 *.bin binary
 *.ico binary
+*.exe binary

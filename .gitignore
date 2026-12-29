@@ -1,4 +1,6 @@
-build/
+build/*
+!build/KBench.exe
+!build/kbench-cli.exe
 # Vector XL Driver Library: install it from Vector, not redistributed here
 dll/
 *.asc

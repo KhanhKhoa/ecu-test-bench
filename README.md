@@ -28,6 +28,8 @@ Cần Visual Studio có workload "Desktop development with C++".
     build.bat          build
     build.bat test     build và chạy toàn bộ test
 
+Repo có sẵn bản đã build của hai file exe trong `build`, dùng được ngay mà không cần Visual Studio.
+
 Kết quả: `build\KBench.exe` (GUI) và `build\kbench-cli.exe`. Hai file không cần cài thêm runtime; khi chép sang máy khác, chép kèm thư mục `dll`.
 
 ## Chạy thử không cần phần cứng
