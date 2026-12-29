@@ -44,11 +44,37 @@ Requires Visual Studio with "Desktop development with C++".
     build.bat          build
     build.bat test     build and run the tests
 
-## More documentation (in Vietnamese)
+## More documentation
+
+The guides are in Vietnamese.
 
 - [Flash](docs/flash.md): how to write a `.flash` sequence file
 - [CAPL](docs/capl.md): what is supported and how it differs from CANoe
 - [Reports and logs](docs/report.md): contents and limits of each file type
+
+### Screenshots
+
+All pictures show the demo configuration with the simulated ECU.
+
+**Setup**: channels, diagnostics, files and log folder
+
+![Setup page](docs/images/setup.png)
+
+**Trace**: bus traffic with decoded signals
+
+![Trace page](docs/images/trace.png)
+
+**Diagnostics**: UDS requests and responses
+
+![Diagnostics page](docs/images/diagnostics.png)
+
+**Flash**: progress and result of each step
+
+![Flash page](docs/images/flash.png)
+
+**CAPL**: test cases and their results
+
+![CAPL page](docs/images/capl.png)
 
 ## Limitations
 
