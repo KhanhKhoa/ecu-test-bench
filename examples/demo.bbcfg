@@ -2,7 +2,8 @@
 [channel]
 driver = sim
 bitrate = 500000
-dbc = demo.dbc
-diag_file = demo.diag
-script = demo_test.can
+dbc = database/demo.dbc
+diag_file = database/demo.diag
+script = testcases/demo_test.can
 flash_file = flash/demo.flash
+log_dir = reports

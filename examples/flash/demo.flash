@@ -2,9 +2,9 @@
 # Copy this file and adapt it to the specification of your ECU.
 # Every step needs its positive response before the next one is sent.
 
-file driver flash_driver.s19
-file app    app.hex align=8 fill=FF
-file cal    calibration.bin address=0x08040000
+file driver firmware/flash_driver.s19
+file app    firmware/app.hex align=8 fill=FF
+file cal    firmware/calibration.bin address=0x08040000
 
 # ms. p2: first response, p2ext: after each response pending (NRC 78), total: limit for all of them
 timeout p2=1000 p2ext=5000 total=60000

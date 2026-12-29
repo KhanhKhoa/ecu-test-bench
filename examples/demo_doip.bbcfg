@@ -3,5 +3,6 @@
 driver = sim
 diag_transport = doip
 doip_ip = 127.0.0.1
-diag_file = demo.diag
+diag_file = database/demo.diag
 flash_file = flash/demo.flash
+log_dir = reports

@@ -81,7 +81,7 @@ static void language() {
 static void messages(const std::string& ex) {
     Dbc dbc;
     std::string err;
-    CHECK(dbc.load(ex + "/demo.dbc", err));
+    CHECK(dbc.load(ex + "/database/demo.dbc", err));
     auto* m = dbc.find("EchoRequest");
     CHECK(m && m->id == 0x200 && m->sig.size() == 2);
     uint8_t d[8] = {};
@@ -446,7 +446,7 @@ static void flashFaults(const std::string& ex) {
     CHECK(html.find("Injected error") != std::string::npos && html.find("RequestDownload") != std::string::npos);
     // the helpers must fail a test when the ECU accepts the error
     std::string helpers;
-    CHECK(readFile(ex + "/helpers.cin", helpers));
+    CHECK(readFile(ex + "/testcases/helpers.cin", helpers));
     {
         FakeEcu e(ecu);
         std::string call = "expectFlash(\"" + base(seq) + "\", \"";

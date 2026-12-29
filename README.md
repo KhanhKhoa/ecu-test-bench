@@ -28,15 +28,31 @@ Then connect the device, open K-Bench, go to **Setup**, select the channel and b
 
 ## Reports and logs
 
-The files of each CAPL or flash run are saved in the `reports` folder next to the script. To save them somewhere else, use **Setup > Log folder**. Click **Open logs** to open the folder.
+The files of each CAPL or flash run are saved in the `reports` folder next to the script. The demo saves them in `examples/reports`. To save them somewhere else, use **Setup > Log folder**. Click **Open logs** to open the folder.
 
 ## Command line
 
-    kbench-cli run test.can --config ecu.bbcfg
-    kbench-cli flash app.flash --config ecu.bbcfg
+    kbench-cli run testcases/test.can --config ecu.bbcfg
+    kbench-cli flash flash/app.flash --config ecu.bbcfg
     kbench-cli uds "22 F1 90" --config ecu.bbcfg
 
 Run `kbench-cli` without arguments to list all commands. Exit codes: 0 passed, 1 failed, 2 error.
+
+## Folders
+
+| Folder | Content |
+|---|---|
+| `examples` | Configurations (`.bbcfg`) of a complete demo project |
+| `examples/testcases` | CAPL test cases (`.can`) and their helper functions (`.cin`) |
+| `examples/simulation` | CAPL scripts that simulate a node, without test cases |
+| `examples/flash` | Flash sequences (`.flash`), firmware files in `firmware` |
+| `examples/database` | CAN databases (`.dbc`) and diagnostic services (`.diag`) |
+| `examples/reports` | Reports and logs of the demo runs, not part of the repository |
+| `build` | The programs `KBench.exe` and `kbench-cli.exe` |
+| `docs` | Guides |
+| `src`, `tests`, `third_party` | Source code of K-Bench, its own tests and libraries |
+
+For your own project, copy `examples` and replace the files.
 
 ## Build
 

@@ -41,9 +41,9 @@ Chưa hỗ trợ: service 0x38 (RequestFileTransfer), 0x29 (Authentication có c
 
 ## Test bootloader (FBL)
 
-Viết test case trong file CAPL (`.can`). File mẫu `examples/fbl_test.can` có 11 case, chạy được ngay với ECU mô phỏng:
+Viết test case trong file CAPL (`.can`). File mẫu `examples/testcases/fbl_test.can` có 11 case, chạy được ngay với ECU mô phỏng:
 
-    kbench-cli run examples/fbl_test.can --config examples/demo.bbcfg
+    kbench-cli run examples/testcases/fbl_test.can --config examples/demo.bbcfg
 
 Trên giao diện: chọn file ở trang **CAPL**, bỏ chọn case không cần rồi bấm **Run**. Mọi case nằm trong một report.
 
@@ -51,11 +51,11 @@ Trên giao diện: chọn file ở trang **CAPL**, bỏ chọn case không cần
 testcase FBL_06_WrongBlockCounter()
 {
   testCaseTitle("FBL-06", "Wrong block sequence counter is rejected");
-  expectFlash("flash/demo.flash", "counter block=3 download=2", 0x36, 0x73);
+  expectFlash("../flash/demo.flash", "counter block=3 download=2", 0x36, 0x73);
 }
 ```
 
-`expectFlash(file, lỗi, service, kết quả)` chạy sequence với một lỗi, và chỉ đạt khi đúng service đó thất bại với đúng kết quả đó. `expectNrc(data, len, nrc, tên)` gửi một request và chỉ đạt khi nhận đúng NRC. Cả hai nằm trong `examples/helpers.cin`.
+`expectFlash(file, lỗi, service, kết quả)` chạy sequence với một lỗi, và chỉ đạt khi đúng service đó thất bại với đúng kết quả đó. `expectNrc(data, len, nrc, tên)` gửi một request và chỉ đạt khi nhận đúng NRC. Cả hai nằm trong `examples/testcases/helpers.cin`.
 
 Các lỗi có thể gây ra:
 

@@ -8,7 +8,7 @@ includes
 
 variables
 {
-  char kSeq[64] = "flash/demo.flash";
+  char kSeq[64] = "../flash/demo.flash";
 }
 
 // To the programming session, still locked
