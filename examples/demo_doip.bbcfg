@@ -1,0 +1,7 @@
+# Demo over DoIP. Start the simulated ECU first: kbench-cli doip-ecu
+[channel]
+driver = sim
+diag_transport = doip
+doip_ip = 127.0.0.1
+diag_file = demo.diag
+flash_file = flash/demo.flash

@@ -1,0 +1,17 @@
+// Node simulation without test cases: runs until it is stopped.
+variables
+{
+  message 0x300 status = { dlc = 2 };
+  timer tSecond;
+}
+on start { write("Press 'a' to send 0x200"); setTimer(tSecond, 1); }
+on timer tSecond
+{
+  status.byte(0)++;
+  output(status);
+  setTimer(this, 1);
+}
+on message 0x100-0x1FF { if (this.byte(7) % 10 == 0) write("%8.3f  id 0x%X, dlc %d", this.time / 100000.0, this.id, this.dlc); }
+on message * { write("Other message 0x%X", this.id); }
+on key 'a' { message 0x200 m; m.dlc = 4; m.dword(0) = 0x11223344; output(m); }
+on stopMeasurement { write("Sent %d status messages", status.byte(0)); }

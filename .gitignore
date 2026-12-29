@@ -1,0 +1,8 @@
+build/
+# Vector XL Driver Library: install it from Vector, not redistributed here
+dll/
+*.asc
+report.html
+report.xml
+reports/
+*.pcap

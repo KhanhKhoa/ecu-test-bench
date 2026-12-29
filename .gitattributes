@@ -1,0 +1,6 @@
+* text=auto
+*.bat text eol=crlf
+*.hex -text
+*.s19 -text
+*.bin binary
+*.ico binary

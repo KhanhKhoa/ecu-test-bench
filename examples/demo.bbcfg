@@ -1,0 +1,8 @@
+# Demo: simulated ECU, no hardware needed. Paths are relative to this file.
+[channel]
+driver = sim
+bitrate = 500000
+dbc = demo.dbc
+diag_file = demo.diag
+script = demo_test.can
+flash_file = flash/demo.flash

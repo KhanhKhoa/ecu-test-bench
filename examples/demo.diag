@@ -1,0 +1,4 @@
+# Diagnostic services used by CAPL: Name = request bytes
+ECU.VIN_Read                 = 22 F1 90
+ECU.ExtendedSession_Start    = 10 03
+ECU.SelfTest_Start           = 31 01 02 03

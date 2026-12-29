@@ -1,0 +1,22 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Tester ECU
+
+BO_ 256 EngineData: 8 ECU
+ SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16000] "rpm" Tester
+ SG_ CoolantTemp : 16|8@1+ (1,-40) [-40|215] "degC" Tester
+ SG_ AliveCounter : 56|8@1+ (1,0) [0|255] "" Tester
+
+BO_ 512 EchoRequest: 8 Tester
+ SG_ Command : 7|8@0+ (1,0) [0|255] "" ECU
+ SG_ SetPoint : 15|16@0- (0.1,0) [-3276.8|3276.7] "Nm" ECU
+
+BO_ 513 EchoResponse: 8 ECU
+ SG_ CommandEcho : 7|8@0+ (1,0) [0|255] "" Tester
+ SG_ SetPointEcho : 15|16@0- (0.1,0) [-3276.8|3276.7] "Nm" Tester
+
+VAL_ 512 Command 0 "Off" 1 "On" 2 "Reset" ;

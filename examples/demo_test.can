@@ -1,0 +1,108 @@
+/*@!Encoding:1252*/
+// Test module for the simulated ECU. Shows messages, signals, timers and diagnostics.
+includes
+{
+  #include "helpers.cin"
+}
+
+variables
+{
+  msTimer tCyclic;
+  int gSent = 0;
+  int gEngineCount = 0;
+  message EchoRequest gReq;
+}
+
+on timer tCyclic
+{
+  gReq.Command = 1;
+  gReq.SetPoint.phys = gSent * 0.5;
+  output(gReq);
+  gSent++;
+  setTimer(tCyclic, 50);
+}
+
+on message EngineData
+{
+  gEngineCount++;
+}
+
+testcase TC_CyclicMessage()
+{
+  int before;
+  testCaseTitle("TC1", "EngineData is sent every 100 ms");
+  before = gEngineCount;
+  testWaitForTimeout(1050);
+  checkRange("Number of messages", gEngineCount - before, 9, 12);
+  if (checkSignalInRange(EngineSpeed, 500, 2000)) testStepPass("speed", "EngineSpeed = %.1f rpm", $EngineSpeed);
+  else testStepFail("speed", "EngineSpeed = %.1f rpm", $EngineSpeed);
+}
+
+testcase TC_Echo()
+{
+  message EchoResponse rsp;
+  testCaseTitle("TC2", "ECU echoes the request");
+  gReq.Command = 2;
+  gReq.SetPoint.phys = -12.5;
+  output(gReq);
+  if (testWaitForMessage(EchoResponse, 500) != 1)
+  {
+    testStepFail("echo", "No EchoResponse within 500 ms");
+    return;
+  }
+  testGetWaitEventMsgData(rsp);
+  if (rsp.SetPointEcho.phys == -12.5 && rsp.byte(0) == 2) testStepPass("echo", "SetPoint %.1f Nm", rsp.SetPointEcho.phys);
+  else testStepFail("echo", "Wrong data %02X %.1f", rsp.byte(0), rsp.SetPointEcho.phys);
+}
+
+testcase TC_ReadVin()
+{
+  diagRequest ECU.VIN_Read req;
+  diagResponse ECU.VIN_Read resp;
+  char vin[18];
+  int i;
+  testCaseTitle("TC3", "Read VIN by UDS (multi-frame response)");
+  diagSendRequest(req);
+  if (testWaitForDiagResponse(req, 2000) != 1) { testStepFail("vin", "No response"); return; }
+  if (diagGetLastResponseCode(req) != -1) { testStepFail("vin", "NRC 0x%02X", diagGetLastResponseCode(req)); return; }
+  diagGetLastResponse(req, resp);
+  for (i = 0; i < 17; i++) vin[i] = (char)diagGetPrimitiveByte(resp, 3 + i);
+  vin[17] = 0;
+  testStepPass("vin", "VIN = %s", vin);
+}
+
+testcase TC_SecurityAccess()
+{
+  byte req[6] = { 0x27, 0x02, 0, 0, 0, 0 };
+  byte resp[64];
+  int i, n;
+  testCaseTitle("TC4", "Unlock and write a DID");
+  udsSend("10 03", "session", 0x50);
+  n = udsRaw("\x27\x01", 2, resp);
+  checkRange("Seed length", n, 6, 6);
+  for (i = 0; i < 4; i++) req[2 + i] = ~resp[2 + i];
+  n = udsRaw(req, elcount(req), resp);
+  checkRange("Unlock SID", resp[0], 0x67, 0x67);
+}
+
+testcase TC_ResponsePending()
+{
+  diagRequest ECU.SelfTest_Start req;
+  testCaseTitle("TC5", "Slow routine answers 0x78 first");
+  diagSendRequest(req);
+  if (testWaitForDiagResponse(req, 3000) == 1 && diagGetLastResponseCode(req) == -1) testStepPass("routine", "finished");
+  else testStepFail("routine", "no positive response");
+}
+
+void MainTest()
+{
+  testModuleTitle("K-Bench demo");
+  setTimer(tCyclic, 50);
+  TC_CyclicMessage();
+  cancelTimer(tCyclic);
+  testWaitForTimeout(150);
+  TC_Echo();
+  TC_ReadVin();
+  TC_SecurityAccess();
+  TC_ResponsePending();
+}
