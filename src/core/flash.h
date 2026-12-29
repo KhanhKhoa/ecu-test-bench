@@ -39,7 +39,7 @@ struct FlashStep {
     uint32_t maxBlock = 0;       // limit for SID + counter + data, 0 = what the ECU allows
     Bytes exitData;
     uint32_t ms = 0;             // Wait, Reconnect, TesterPresent period (0 = off)
-    std::string describe() const;
+    std::string describe(bool withTitle = true) const;
 };
 
 // A sequence file, fully expanded: placeholders, areas and requests are resolved before anything is sent.

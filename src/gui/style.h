@@ -92,11 +92,17 @@ inline void init(const std::string& fontDir, float s, bool (*exists)(const std::
         }
         return f;
     };
+    auto loadMono = [&]() -> ImFont* {  // sits lower in the line, so that it is centered in input fields like the other font
+        if (!exists(fontDir + "consola.ttf")) return nullptr;
+        ImFontConfig c;
+        c.GlyphOffset = ImVec2(0, 1);
+        return io.Fonts->AddFontFromFileTTF((fontDir + "consola.ttf").c_str(), 16, &c);
+    };
     ImFont* base = load("segoeui.ttf", 17);
     if (!base) base = io.Fonts->AddFontDefault();
     bold = load("seguisb.ttf", 17);
     if (!bold) bold = base;
-    mono = load("consola.ttf", 16);
+    mono = loadMono();
     if (!mono) mono = base;
     auto& st = ImGui::GetStyle();
     st.WindowRounding = st.WindowBorderSize = 0;
@@ -119,6 +125,43 @@ inline void wrapped(const ImVec4& c, const std::string& s) {
     ImGui::PopStyleColor();
 }
 inline void tip(const std::string& s) { if (!s.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", s.c_str()); }
+
+// Shortens text that is wider than w. Paths lose their beginning, because the end tells them apart.
+inline std::string fit(const std::string& s, float w, bool path = false) {
+    if (ImGui::CalcTextSize(s.c_str()).x <= w) return s;
+    auto inside = [](char c) { return ((unsigned char)c & 0xC0) == 0x80; };  // UTF-8 continuation
+    std::string t = s;
+    while (!t.empty() && ImGui::CalcTextSize((t + "...").c_str()).x > w) {
+        if (path) do t.erase(0, 1); while (!t.empty() && inside(t[0]));
+        else { while (inside(t.back())) t.pop_back(); t.pop_back(); }
+    }
+    return path ? "..." + t : t + "...";
+}
+inline std::string count(size_t n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
+
+inline bool check(const char* label, bool* v) {
+    float h = ImGui::GetFrameHeight(), b = 18 * scale, gap = 7 * scale;
+    float tw = ImGui::CalcTextSize(label, nullptr, true).x;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool r = ImGui::InvisibleButton(label, ImVec2(b + (tw > 0 ? gap + tw : 0), h), ImGuiButtonFlags_EnableNav);
+    if (r) *v = !*v;
+    auto* d = ImGui::GetWindowDrawList();
+    ImVec2 q(p.x, p.y + (h - b) / 2), e(q.x + b, q.y + b);
+    if (*v) {
+        d->AddRectFilled(q, e, ImGui::GetColorU32(accent), 4 * scale);
+        ImVec2 k[] = {{q.x + b * 0.24f, q.y + b * 0.52f}, {q.x + b * 0.43f, q.y + b * 0.70f}, {q.x + b * 0.77f, q.y + b * 0.32f}};
+        d->AddPolyline(k, 3, ImGui::GetColorU32(rgb(0xFFFFFF)), 0, 2 * scale);
+    } else {
+        d->AddRectFilled(q, e, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 4 * scale);
+        d->AddRect(q, e, ImGui::GetColorU32(dim), 4 * scale);
+    }
+    if (tw > 0) {
+        std::string t(label);
+        t = t.substr(0, t.find("##"));
+        d->AddText(ImVec2(e.x + gap, p.y + (h - ImGui::GetFontSize()) / 2), ImGui::GetColorU32(ImGuiCol_Text), t.c_str());
+    }
+    return r;
+}
 
 inline bool filled(const char* label, const ImVec4& c, float w) {
     ImGui::PushStyleColor(ImGuiCol_Button, c);
@@ -180,7 +223,7 @@ inline bool beginCombo(const char* id, const char* preview) {
 inline void beginCard(const char* title) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, card);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale, 12 * scale));
-    ImGui::BeginChild(title, ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(title, ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     ImGui::AlignTextToFramePadding();

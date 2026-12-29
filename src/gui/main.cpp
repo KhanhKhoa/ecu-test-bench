@@ -93,12 +93,13 @@ struct Log {
     void clear() { std::lock_guard g(m); l.clear(); }
     std::string text() { std::lock_guard g(m); std::string s; for (auto& x : l) s += x + "\r\n"; return s; }
     std::string last() { std::lock_guard g(m); return l.empty() ? "" : l.back(); }
-    void draw(const char* id, ImVec2 size) {
+    void draw(const char* id, ImVec2 size, const char* hint = "") {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::card);
         ImGui::BeginChild(id, size, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::PopStyleColor();
-        ImGui::PushFont(ui::mono, 0);
         std::lock_guard g(m);
+        if (l.empty()) ui::dimText(hint);
+        ImGui::PushFont(ui::mono, 0);
         ImGuiListClipper c;
         c.Begin((int)l.size());
         while (c.Step()) for (int i = c.DisplayStart; i < c.DisplayEnd; i++) {
@@ -420,6 +421,18 @@ public:
     }
 
     // --- diagnostics ---
+    std::string askName, askReq;
+    // What a request changes in the ECU, or nullptr if one click may send it.
+    static const char* effect(const std::string& req) {
+        Bytes b;
+        if (!parseHex(req, b) || b.empty()) return nullptr;
+        switch (b[0]) {
+        case 0x11: return "This restarts the ECU.";
+        case 0x14: return "This deletes the stored trouble codes.";
+        case 0x2E: case 0x3D: return "This writes data to the ECU.";
+        default: return nullptr;
+        }
+    }
     void closeUds() {
         udsCancel = true;
         if (udsTh.joinable()) udsTh.join();
@@ -512,6 +525,7 @@ public:
             auto r = rt->report();
             r.files = finish(caplFiles, scriptLog);
             if (!r.tests.empty()) store(caplFiles, scriptLog, r.html());
+            savedIn(caplFiles, scriptLog);
             rtRunning = false;
         });
     }
@@ -526,15 +540,16 @@ public:
         if (!f.log->error.empty()) l.add("Error: " + f.log->error);
         auto v = f.log->files();
         f.log.reset();
-        for (auto& x : v) l.add(x.label + ": " + x.path + " (" + x.note + ")"), f.any = x.path;
+        for (auto& x : v) l.add(x.label + ": " + baseName(x.path) + " (" + x.note + ")"), f.any = x.path;
         return v;
     }
     static void store(RunFiles& f, Log& l, const std::string& html) {
         std::string p = f.base + ".html";
         if (!writeFile(p, html)) { l.add("Error: Cannot write the report " + p); return; }
-        l.add("Report: " + p);
+        l.add("Report: " + baseName(p));
         f.report = f.any = p;
     }
+    static void savedIn(const RunFiles& f, Log& l) { if (!f.any.empty()) l.add("Saved in " + f.any.substr(0, f.any.find_last_of("\\/"))); }
     void resultButtons(const RunFiles& f, const std::string& source, bool running) {
         if (!running && !f.report.empty()) {
             ImGui::SameLine();
@@ -593,6 +608,7 @@ public:
             auto r = fr->report();
             r.files = finish(flashFiles, flashLog);
             store(flashFiles, flashLog, r.html());
+            savedIn(flashFiles, flashLog);
             frRunning = false;
         });
     }
@@ -605,6 +621,7 @@ public:
     enum Page { Setup, Trace, Transmit, Diagnostics, Flash, Capl, Ethernet, PageCount };
     static constexpr const char* kPages[PageCount] = {"Setup", "Trace", "Transmit", "Diagnostics", "Flash", "CAPL", "Ethernet"};
     int page = Setup;
+    bool setupScrolls = false;
     void showPage(const std::string& n) { for (int i = 0; i < PageCount; i++) if (n == kPages[i]) page = i; }
 
     void draw() {
@@ -612,6 +629,11 @@ public:
             report = rt->report(false);
             if (!rtRunning) stopScript();
         }
+        auto& kio = ImGui::GetIO();
+        // Tab, arrows and Space operate the controls, except while a script may wait for these keys
+        if (rtRunning) kio.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        else kio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        if (kio.KeyCtrl) for (int i = 0; i < PageCount; i++) if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false)) page = i;
         auto& io = ImGui::GetIO();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false)) openDialog();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save(false);
@@ -627,12 +649,24 @@ public:
         ImGui::SameLine(0, 0);
         ImGui::BeginGroup();
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * ui::scale, 16 * ui::scale));
-        ImGui::BeginChild("content", ImVec2(0, -30 * ui::scale), ImGuiChildFlags_AlwaysUseWindowPadding);
+        const auto& st = ImGui::GetStyle();
+        float side = 22 * ui::scale, gap = st.ItemSpacing.y, foot = 30 * ui::scale + gap, bar = 0, wrap = 0;
+        if (!error.empty()) {
+            wrap = ImGui::GetContentRegionAvail().x - 2 * side - 2 * ImGui::GetFrameHeight() - 40 * ui::scale;
+            bar = std::max(ImGui::GetFrameHeight(), ImGui::CalcTextSize(error.c_str(), nullptr, false, wrap).y + 2 * st.FramePadding.y) + 14 * ui::scale;
+        }
+        ImGui::BeginChild("content", ImVec2(0, -foot - (bar > 0 ? bar + gap : 0)), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
         ImGui::PopStyleVar();
         header();
         ImGui::PushID(page);
         switch (page) {
-        case Setup: setup(); break;
+        case Setup: {  // only the cards scroll; the scrollbar uses the page margin, so that nothing shifts
+            ImGui::BeginChild("cards", ImVec2(ImGui::GetContentRegionAvail().x + (setupScrolls ? st.ScrollbarSize : 0), 0), ImGuiChildFlags_NavFlattened);
+            setup();
+            setupScrolls = ImGui::GetScrollMaxY() > 0;
+            ImGui::EndChild();
+            break;
+        }
         case Trace: traceTab(); break;
         case Transmit: transmit(); break;
         case Diagnostics: diagnostics(); break;
@@ -642,16 +676,36 @@ public:
         }
         ImGui::PopID();
         ImGui::EndChild();
+        if (bar > 0) errorBar(side, bar, wrap);
         statusBar();
         ImGui::EndGroup();
         ImGui::End();
+    }
+
+    void errorBar(float side, float h, float wrap) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + side);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::fade(ui::red, 0.12f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ui::fade(ui::red, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * ui::scale, 6 * ui::scale));
+        ImGui::BeginChild("error", ImVec2(ImGui::GetContentRegionAvail().x - side, h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ui::red, ICON_ERROR);
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
+        ImGui::TextUnformatted(error.c_str());
+        ImGui::PopTextWrapPos();
+        ui::right(ImGui::GetFrameHeight());
+        if (ui::icon(ICON_CLOSE, "Dismiss")) error.clear();
+        ImGui::EndChild();
     }
 
     void sidebar() {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::side);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * ui::scale, 16 * ui::scale));
-        ImGui::BeginChild("nav", ImVec2(176 * ui::scale, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::BeginChild("nav", ImVec2(176 * ui::scale, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 3 * ui::scale));
@@ -663,7 +717,10 @@ public:
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 10 * ui::scale));
         static const char* icons[PageCount] = {ICON_SETUP, ICON_TRACE, ICON_SEND, ICON_DIAG, ICON_FLASH, ICON_CODE, ICON_NET};
-        for (int i = 0; i < PageCount; i++) if (ui::navItem(icons[i], kPages[i], page == i, (i == Flash && frRunning) || (i == Capl && rtRunning))) page = i;
+        for (int i = 0; i < PageCount; i++) {
+            if (ui::navItem(icons[i], kPages[i], page == i, (i == Flash && frRunning) || (i == Capl && rtRunning))) page = i;
+            ui::tip(strf("Ctrl+%d", i + 1));
+        }
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 50 * ui::scale);
         if (ui::navItem(ui::light ? ICON_DARK : ICON_LIGHT, ui::light ? "Dark theme" : "Light theme", false, false)) setTheme(!ui::light), saveSettings();
         ImGui::PopStyleVar();
@@ -677,7 +734,7 @@ public:
         ImGui::PushFont(ui::bold, 22);
         ImGui::TextUnformatted(kPages[page]);
         ImGui::PopFont();
-        std::string name = (cfgPath.empty() ? "New configuration" : baseName(cfgPath)) + (dirty() ? " *" : "") + "   " ICON_DOWN "###cfg";
+        std::string name = ui::fit(cfgPath.empty() ? "New configuration" : baseName(cfgPath), 260 * ui::scale) + (dirty() ? " *" : "") + "   " ICON_DOWN "###cfg";
         float runW = 96;
         ui::right(ui::buttonW(name.c_str()) + runW * ui::scale + ImGui::GetStyle().ItemSpacing.x);
         if (ImGui::Button(name.c_str())) ImGui::OpenPopup("cfgmenu");
@@ -687,17 +744,6 @@ public:
         bool run = eng.running();
         if (run ? ImGui::Button(ICON_STOP "  Stop###run", ImVec2(runW * ui::scale, 0)) : ui::filled(ICON_PLAY "  Start###run", ui::rgb(ui::light ? 0x1F8A4C : 0x2B8A50), runW)) toggleRun();
         ui::tip(run ? "Leave the bus (F9)" : "Connect to the configured channels (F9)");
-        if (!error.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::fade(ui::red, 0.12f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ui::fade(ui::red, 0.5f));
-            ImGui::BeginChild("error", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-            ImGui::PopStyleColor(2);
-            if (ui::icon(ICON_CLOSE, "Dismiss")) error.clear();
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ui::wrapped(ui::red, error);
-            ImGui::EndChild();
-        }
         ImGui::Dummy(ImVec2(0, 2 * ui::scale));
     }
 
@@ -758,7 +804,7 @@ public:
     // --- setup ---
     void setup() {
         bool locked = eng.running() || frRunning;
-        if (locked) ui::wrapped(ui::amber, "Stop the measurement to change these settings.");
+        if (locked) ui::wrapped(ui::amber, frRunning ? "These settings are locked until the download has finished." : "Click Stop to change the channels, diagnostics and files.");
         ImGui::BeginDisabled(locked);
         ui::beginCard("CAN channels");
         ui::right(ui::buttonW(ICON_ADD "  Add channel") + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
@@ -776,7 +822,7 @@ public:
         if (del >= 0) cfg.ch.erase(cfg.ch.begin() + del);
         size_t nc = std::count_if(hw.begin(), hw.end(), [](auto& h) { return h.can; });
         bool want = std::any_of(cfg.ch.begin(), cfg.ch.end(), [](auto& c) { return c.enabled && c.vector; });
-        if (nc) ui::dimText(strf("%zu Vector CAN channel(s) found", nc));
+        if (nc) ui::dimText(ui::count(nc, "Vector CAN channel") + " found");
         else if (want) ui::wrapped(ui::amber, !hwErr.empty() ? hwErr : "No Vector CAN channel found. Install Vector Driver Setup, connect the device and search again.");
         else {
             ui::dimText("No Vector device connected");
@@ -809,9 +855,9 @@ public:
                 ui::label("Padding byte (hex)");
                 inputHex("##pad", cfg.tp.pad);
                 ui::label("Frames", 330);
-                ImGui::Checkbox("29-bit IDs", &cfg.tp.ext);
+                ui::check("29-bit IDs", &cfg.tp.ext);
                 ImGui::SameLine();
-                ImGui::Checkbox("CAN FD", &cfg.tp.fd);
+                ui::check("CAN FD", &cfg.tp.fd);
                 timeouts();
             }
         } else {
@@ -824,7 +870,7 @@ public:
                 udsBusy = true;
                 udsTh = std::thread([this] {
                     auto r = doipDiscover("", 1500);
-                    log.add(r.empty() ? "No DoIP ECU answered" : strf("%zu DoIP ECU(s) found", r.size()));
+                    log.add(r.empty() ? "No DoIP ECU answered" : ui::count(r.size(), "DoIP ECU") + " found");
                     std::lock_guard l(dm);
                     doipFound = r;
                     udsBusy = false;
@@ -851,6 +897,7 @@ public:
         ui::endCard();
 
         ui::beginCard("Files");
+        ImGui::SameLine(0, 12 * ui::scale);
         ui::dimText("Files can also be dropped onto this window.");
         del = -1;
         for (int i = 0; i < (int)cfg.dbc.size(); i++) {
@@ -867,12 +914,15 @@ public:
         if (fileRow(cfg.dbc.empty() ? "Databases (DBC)" : "##add", add, kDbcFilter, L"dbc", "Add a database...")) addDbc(add);
         if (fileRow("Diagnostic services", cfg.diagFile, kDiagFilter, L"diag")) loadServices();
         fileRow("Seed & key DLL", cfg.seedKeyDll, L"DLL (64-bit)\0*.dll\0", L"dll");
+        ui::endCard();
+        ImGui::EndDisabled();
+
+        ui::beginCard("Reports and logs");  // applies to the next run, so it can be changed at any time
         ui::label("Traffic log");
-        ImGui::Checkbox("Save the CAN and Ethernet traffic of every CAPL and flash run", &cfg.logTraffic);
+        ui::check("Save the CAN and Ethernet traffic of every CAPL and flash run", &cfg.logTraffic);
         ui::tip("CAN as .asc, Ethernet as .pcap, in the log folder");
         logDirRow();
         ui::endCard();
-        ImGui::EndDisabled();
     }
     static constexpr const wchar_t* kDbcFilter = L"CAN database\0*.dbc\0";
     static constexpr const wchar_t* kDiagFilter = L"Diagnostic services\0*.diag;*.txt\0";
@@ -893,7 +943,7 @@ public:
     bool channelRow(int i) {
         auto& c = cfg.ch[i];
         bool del = false;
-        ImGui::Checkbox(strf("CAN%d", i + 1).c_str(), &c.enabled);
+        ui::check(strf("CAN%d", i + 1).c_str(), &c.enabled);
         ImGui::BeginDisabled(!c.enabled);
         ImGui::SameLine(96 * ui::scale);
         std::string cur = !c.vector ? "Simulated ECU" : c.hw.empty() ? "First Vector channel" : c.hw;
@@ -915,14 +965,14 @@ public:
         rate("##rate", "kbit/s", c.bitrate, {125000, 250000, 500000, 1000000});
         ui::tip("Bitrate");
         ImGui::SameLine();
-        ImGui::Checkbox("FD", &c.fd);
+        ui::check("FD", &c.fd);
         if (c.fd) { rate("##data", "kbit/s", c.dataBitrate, {1000000, 2000000, 4000000, 5000000, 8000000}); ui::tip("Bitrate of the data phase"); }
-        if (c.silent) { ImGui::SameLine(); ImGui::TextColored(ui::amber, "listen only"); }
+        if (c.silent) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextColored(ui::amber, "listen only"); }
         ImGui::EndDisabled();
         ui::right(ImGui::GetFrameHeight());
         if (ui::icon(ICON_MORE, "More settings")) ImGui::OpenPopup("more");
         if (ImGui::BeginPopup("more")) {
-            ImGui::Checkbox("Listen only", &c.silent);
+            ui::check("Listen only", &c.silent);
             ui::tip("Receives without sending or acknowledging anything");
             if (c.fd) {
                 inputDec("Sample point (%)", c.samplePoint, 60);
@@ -941,7 +991,7 @@ public:
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
         if (p.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ui::dim);
         bool none = p.empty();
-        if (ImGui::Button(((none ? hint : baseName(p)) + std::string("###f")).c_str(), ImVec2(330 * ui::scale, 0))) {
+        if (ImGui::Button(((none ? hint : ui::fit(baseName(p), 306 * ui::scale)) + std::string("###f")).c_str(), ImVec2(330 * ui::scale, 0))) {
             auto n = fileDialog(false, filter, ext);
             if (!n.empty()) p = n, ch = true;
         }
@@ -958,7 +1008,7 @@ public:
         ui::label("Log folder");
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
         if (none) ImGui::PushStyleColor(ImGuiCol_Text, ui::dim);
-        bool pick = ImGui::Button(((none ? "Next to the script or sequence" : cfg.logDir) + std::string("###logdir")).c_str(), ImVec2(330 * ui::scale, 0));
+        bool pick = ImGui::Button(((none ? "Next to the script or sequence" : ui::fit(cfg.logDir, 306 * ui::scale, true)) + std::string("###logdir")).c_str(), ImVec2(330 * ui::scale, 0));
         if (none) ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ui::tip(none ? "Reports and logs go to the folder \"reports\" next to the script or sequence.\nClick to choose one folder for all runs." : cfg.logDir + "\nReports and logs of all runs are saved here. Click to change.");
@@ -988,10 +1038,16 @@ public:
         if (ui::segmented("mode", {"All frames", "Latest per ID"}, mode)) latest = mode;
         ImGui::SameLine();
         hintText("##filter", "Filter: ID, name, rx, tx", filter, 220);
+        if (paused) {
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ui::amber, "Paused");
+            ui::tip("New frames are not recorded until you continue");
+        }
         bool none;
         { std::lock_guard l(tm); none = rxCount == 0; }
         ui::right(3 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.x);
-        if (ui::icon(paused ? ICON_PLAY : ICON_PAUSE, paused ? "Continue" : "Pause the display")) { std::lock_guard l(tm); paused = !paused; }
+        if (ui::icon(paused ? ICON_PLAY : ICON_PAUSE, paused ? "Continue recording" : "Pause recording")) { std::lock_guard l(tm); paused = !paused; }
         ImGui::SameLine();
         if (ui::icon(ICON_SAVE, "Save as ASC")) {
             auto p = fileDialog(true, L"ASC log\0*.asc\0", L"asc", L"trace.asc");
@@ -1159,7 +1215,7 @@ public:
                 if (!r.err.empty()) ui::wrapped(ui::red, r.err);
                 if (m) signals(r, *m);
                 ImGui::TableNextColumn();
-                if (ImGui::Checkbox("##cyc", &r.cyclic) && r.cyclic) r.next = Clock::now(), arm = true;
+                if (ui::check("##cyc", &r.cyclic) && r.cyclic) r.next = Clock::now(), arm = true;
                 ui::tip("Send repeatedly");
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(-1);
@@ -1204,11 +1260,15 @@ public:
         if (rtRunning) ui::wrapped(ui::amber, "The CAPL script is using the diagnostic connection.");
         if (frRunning) ui::wrapped(ui::amber, "The download sequence is using the diagnostic connection.");
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::card);
-        ImGui::BeginChild("services", ImVec2(225 * ui::scale, 0), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("services", ImVec2(225 * ui::scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
         ImGui::PopStyleColor();
         ImGui::BeginDisabled(off);
+        bool confirm = false;
         auto item = [&](const std::string& n, const std::string& bytes) {
-            if (ImGui::Selectable(n.c_str())) { udsReq = bytes; request(bytes); }
+            if (ImGui::Selectable(n.c_str())) {
+                if (effect(bytes)) askName = n, askReq = bytes, confirm = true;
+                else udsReq = bytes, request(bytes);
+            }
             ui::tip("Send " + bytes);
         };
         ui::dimText("Click to send");
@@ -1221,6 +1281,21 @@ public:
             for (auto& [n, b] : services.req) item(n, hex(b));
         }
         ImGui::EndDisabled();
+        if (confirm) ImGui::OpenPopup("confirm");
+        if (ImGui::BeginPopup("confirm")) {
+            const char* what = effect(askReq);
+            ImGui::PushFont(ui::bold, 0);
+            ImGui::TextUnformatted(askName.c_str());
+            ImGui::PopFont();
+            ImGui::TextUnformatted(what ? what : "");
+            ui::dimText("Request: " + ui::fit(askReq, 360 * ui::scale));
+            ImGui::BeginDisabled(off);
+            if (ui::primary("Send", 90)) { udsReq = askReq; request(askReq); ImGui::CloseCurrentPopup(); }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(90 * ui::scale, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginGroup();
@@ -1237,7 +1312,7 @@ public:
         go |= ui::primary("Send", 90);
         if (go) request(udsReq);
         bool tp = !udsBusy && uds && uds->testerPresentOn();
-        if (ImGui::Checkbox("Tester present", &tp)) udsJob([this, tp] { uds->testerPresent(tp); });
+        if (ui::check("Tester present", &tp)) udsJob([this, tp] { uds->testerPresent(tp); });
         ui::tip("Sends 3E 80 every 2 s to keep the session active");
         if (!cfg.seedKeyDll.empty()) {
             ImGui::SameLine(0, 24 * ui::scale);
@@ -1250,7 +1325,7 @@ public:
         }
         ImGui::EndDisabled();
         logButtons(udsLog, L"diagnostics.txt");
-        udsLog.draw("uds", ImVec2(0, 0));
+        udsLog.draw("uds", ImVec2(0, 0), "Click a service on the left or enter a request. Requests and responses appear here.");
         ImGui::EndGroup();
     }
     // Copy, save, clear: right-aligned on the current line.
@@ -1286,7 +1361,7 @@ public:
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(frRunning);
-        if (ImGui::Button((baseName(cfg.flashFile) + "###file").c_str())) openFlash();
+        if (ImGui::Button((ui::fit(baseName(cfg.flashFile), 180 * ui::scale) + "###file").c_str())) openFlash();
         ui::tip(cfg.flashFile + "\nClick to open another sequence");
         ImGui::SameLine();
         if (ui::icon(ICON_CHECK, "Check the sequence and its files again, send nothing")) { fr.reset(); checkFlash(); }
@@ -1294,10 +1369,7 @@ public:
         ImGui::SameLine();
         if (ui::icon(ICON_EDIT, "Edit in Notepad")) edit(cfg.flashFile);
         resultButtons(flashFiles, cfg.flashFile, frRunning);
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ui::dimText(cfg.doip ? "via DoIP, " + cfg.ip.ip : strf("via CAN%d, 0x%X / 0x%X", cfg.tp.ch, cfg.tp.txId, cfg.tp.rxId));
-        logButtons(flashLog, L"flash_log.txt");
+        std::string via = cfg.doip ? "via DoIP, " + cfg.ip.ip : strf("via CAN%d, 0x%X / 0x%X", cfg.tp.ch, cfg.tp.txId, cfg.tp.rxId);
         if (!planErr.empty()) ui::wrapped(ui::red, planErr);
         const FlashPlan& p = fr ? fr->plan : plan;
         if (p.steps.empty()) return;
@@ -1309,19 +1381,26 @@ public:
         ImGui::PopStyleVar();
         int cur = fr ? fr->current.load() : -1;
         if (fr && !frRunning) ImGui::TextColored(fr->failed ? ui::red : ui::green, "%s", fr->failed ? strf(ICON_ERROR "  Failed at step %d, see the log", cur + 1).c_str() : ICON_OK "  Sequence finished, every step passed");
-        else ui::dimText(fr ? strf("Step %d of %zu", std::min(cur + 1, (int)p.steps.size()), p.steps.size()) : strf("Checked, %zu steps", p.steps.size()));
+        else ui::dimText(fr ? strf("Step %d of %zu ", std::min(cur + 1, (int)p.steps.size()), p.steps.size()) + via : "Ready, " + ui::count(p.steps.size(), "step") + " " + via);
         std::string files;
         for (auto& f : p.files) files += (files.empty() ? "" : "\n") + f;
-        std::string amount = strf("%zu / %zu bytes, %zu file(s)", sent, p.bytes, p.files.size());
+        std::string amount = strf("%zu / %zu bytes, ", sent, p.bytes) + ui::count(p.files.size(), "file");
         ui::right(ImGui::CalcTextSize(amount.c_str()).x);
         ui::dimText(amount);
         ui::tip(files);
 
-        if (ImGui::BeginTable("steps", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoBordersInBody, ImVec2(0, ImGui::GetContentRegionAvail().y * (flashLog.last().empty() ? 1.f : 0.52f)))) {
+        if (ImGui::BeginTable("steps", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_NoClip, ImVec2(0, ImGui::GetContentRegionAvail().y * (flashLog.last().empty() ? 1.f : 0.52f)))) {
             ImGui::TableSetupColumn("ok", ImGuiTableColumnFlags_WidthFixed, 22 * ui::scale);
             ImGui::TableSetupColumn("n", ImGuiTableColumnFlags_WidthFixed, 26 * ui::scale);
             ImGui::TableSetupColumn("step", ImGuiTableColumnFlags_WidthStretch);
             for (int i = 0; i < (int)p.steps.size(); i++) {
+                if (auto& t = p.steps[i].title; !t.empty() && (!i || t != p.steps[i - 1].title)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::PushFont(ui::bold, 0);
+                    ImGui::TextUnformatted(t.c_str());
+                    ImGui::PopFont();
+                }
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 if (i < cur) ImGui::TextColored(ui::green, ICON_OK);
@@ -1329,11 +1408,15 @@ public:
                 else if (i == cur && fr->failed) ImGui::TextColored(ui::red, ICON_ERROR);
                 if (i == cur && cur != shownStep) { ImGui::SetScrollHereY(0.5f); shownStep = cur; }
                 ImGui::TableNextColumn(); ImGui::TextColored(ui::dim, "%d", i + 1);
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(p.steps[i].describe().c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(p.steps[i].describe(false).c_str());
             }
             ImGui::EndTable();
         }
-        if (!flashLog.last().empty()) flashLog.draw("flash", ImVec2(0, 0));
+        if (flashLog.last().empty()) return;
+        ImGui::AlignTextToFramePadding();
+        ui::dimText("Log");
+        logButtons(flashLog, L"flash_log.txt");
+        flashLog.draw("flash", ImVec2(0, 0));
     }
 
     // --- CAPL ---
@@ -1354,7 +1437,7 @@ public:
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(rtRunning);
-        if (ImGui::Button((baseName(cfg.script) + "###file").c_str())) openScript();
+        if (ImGui::Button((ui::fit(baseName(cfg.script), 180 * ui::scale) + "###file").c_str())) openScript();
         ui::tip(cfg.script + "\nClick to open another script");
         ImGui::SameLine();
         if (ui::icon(ICON_CHECK, "Compile only")) compileScript();
@@ -1364,35 +1447,28 @@ public:
         resultButtons(caplFiles, cfg.script, rtRunning);
         if (!report.tests.empty() && !rtRunning) {
             ImGui::SameLine();
-            if (ImGui::Button("Save as...")) saveReportAs();
+            if (ImGui::Button("Export...")) saveReportAs();
             ui::tip("Save the report as HTML or JUnit XML");
         }
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
         using V = capl::TestResult;
-        if (!report.tests.empty()) {
-            int f = report.count(V::Failed);
-            ImGui::TextColored(f ? ui::red : ui::green, "%d passed, %d failed, %d skipped", report.count(V::Passed), f, report.count(V::Skipped));
-        } else if (compiled) ui::dimText(rtRunning ? "Keys pressed here reach 'on key'" : "Compiled");
-        else ImGui::TextColored(ui::red, "Not compiled");
-        logButtons(scriptLog, L"capl_log.txt");
         for (auto& d : diags) ui::wrapped(d.error ? ui::red : ui::amber, baseName(d.file) + (d.line ? strf("(%d): ", d.line) : ": ") + d.text);
 
         if (!tests.empty()) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::card);
-            ImGui::BeginChild("tests", ImVec2(290 * ui::scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
+            ImGui::BeginChild("tests", ImVec2(290 * ui::scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX | ImGuiChildFlags_NavFlattened);
             ImGui::PopStyleColor();
             ImGui::BeginDisabled(rtRunning);
             bool all = std::all_of(tests.begin(), tests.end(), [](auto& t) { return t.second; }), was = all;
             ImGui::PushStyleColor(ImGuiCol_Text, ui::dim);
-            if (ImGui::Checkbox(strf("%zu test cases", tests.size()).c_str(), &all)) for (auto& t : tests) t.second = !was;
+            if (ui::check((ui::count(tests.size(), "test case") + "##all").c_str(), &all)) for (auto& t : tests) t.second = !was;
             ImGui::PopStyleColor();
             ImGui::Separator();
             for (auto& t : tests) {
-                ImGui::Checkbox(t.first.c_str(), &t.second);
+                ui::check(t.first.c_str(), &t.second);
                 for (auto r = report.tests.rbegin(); r != report.tests.rend(); ++r) if (r->name == t.first) {
                     const char* ic = r->verdict == V::Passed ? ICON_OK : r->verdict == V::Failed ? ICON_ERROR : r->verdict == V::Running ? ICON_PLAY : "-";
                     ui::right(ImGui::CalcTextSize(ic).x);
+                    ImGui::AlignTextToFramePadding();
                     ImGui::TextColored(r->verdict == V::Passed ? ui::green : r->verdict == V::Failed ? ui::red : r->verdict == V::Running ? ui::accent : ui::dim, "%s", ic);
                     break;
                 }
@@ -1401,7 +1477,16 @@ public:
             ImGui::EndChild();
             ImGui::SameLine();
         }
-        scriptLog.draw("out", ImVec2(0, 0));
+        ImGui::BeginGroup();
+        ImGui::AlignTextToFramePadding();
+        if (!report.tests.empty()) {
+            int f = report.count(V::Failed);
+            ImGui::TextColored(f ? ui::red : ui::green, "%d passed, %d failed, %d skipped", report.count(V::Passed), f, report.count(V::Skipped));
+        } else if (compiled) ui::dimText(rtRunning ? "Keys pressed here reach 'on key'" : "Compiled");
+        else ImGui::TextColored(ui::red, "Not compiled");
+        logButtons(scriptLog, L"capl_log.txt");
+        scriptLog.draw("out", ImVec2(0, 0), "Click Run to start the script. Its output appears here.");
+        ImGui::EndGroup();
         // "on key" handlers: only while no input field is active
         if (rt && rtRunning && !ImGui::GetIO().WantTextInput) {
             for (ImWchar c : ImGui::GetIO().InputQueueCharacters) if (c < 256) rt->key(c);
@@ -1423,8 +1508,11 @@ public:
         int k = ethTcp;
         if (ui::segmented("proto", {"UDP", "TCP client"}, k)) ethTcp = k;
         ImGui::SameLine();
-        hintText("##ip", "IP address", ethIp, 150);
+        hintText("##ip", "IP address", ethIp, 140);
         ui::tip("IP address of the other side");
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ui::dimText("Port");
         ImGui::SameLine();
         inputDec("##port", ethPort, 75);
         ui::tip("Port of the other side");
@@ -1460,7 +1548,7 @@ public:
         }
         if (!ethErr.empty()) ui::wrapped(ui::red, ethErr);
         std::lock_guard l(mon.m);
-        if (mon.q.empty()) { ui::empty("No traffic", "Shows the UDP, TCP and DoIP traffic of this tool."); return; }
+        if (mon.q.empty()) { ui::empty("No traffic", "Open a connection above, or send a diagnostic request over DoIP. Only the traffic of this tool is shown."); return; }
         if (ImGui::BeginTable("eth", 6, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_Resizable)) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Time (s)", ImGuiTableColumnFlags_WidthFixed, 105 * ui::scale);

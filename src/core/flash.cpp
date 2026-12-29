@@ -450,8 +450,8 @@ bool FlashPlan::load(const std::string& path, const UdsTiming& def, std::string&
     return true;
 }
 
-std::string FlashStep::describe() const {
-    std::string s = title.empty() ? "" : title + ": ";
+std::string FlashStep::describe(bool withTitle) const {
+    std::string s = title.empty() || !withTitle ? "" : title + ": ";
     switch (kind) {
     case Send: case Functional: {
         s += std::string(sidName(req[0])) + (kind == Functional ? " (functional) " : " ") + (req.size() > 32 ? hex(req.data(), 32) + strf(" ... (%zu bytes)", req.size()) : hex(req));
