@@ -156,6 +156,7 @@ int wmain(int argc, wchar_t** argv) {
             if (!parseHex(a[i], q) || q.empty()) return fail("Invalid hex data: " + a[i]);
             auto r = u.request(q);
             printf("> %s  %s\n< %s  (%.1f ms)\n", hex(q).c_str(), sidName(q[0]), r.describe().c_str(), r.ms);
+            for (auto& l : r.explain(q)) printf("    %s\n", l.c_str());
             bad |= r.kind != UdsResponse::Positive && r.kind != UdsResponse::Suppressed;
         }
         return bad;

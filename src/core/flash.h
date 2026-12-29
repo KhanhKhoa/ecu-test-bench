@@ -78,6 +78,7 @@ private:
     uint64_t t0_ = 0;
     ReportItem* item_ = nullptr;
     std::vector<size_t> blocks_;  // positions of the TransferData entries in item_->log
+    Bytes lastReq_;
     size_t dropped_ = 0;
     CanPort& port_;
     Config cfg_;

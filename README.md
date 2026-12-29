@@ -3,7 +3,7 @@
 A Windows tool for testing ECUs over CAN, CAN FD and Ethernet. It works with Vector devices and does not need a CANoe license.
 
 - Monitor and send CAN / CAN FD messages, decode signals with a DBC file
-- Send UDS requests over CAN or DoIP
+- Send UDS requests over CAN or DoIP and see what the response means: positive or negative, reason, trouble codes, VIN
 - Run CAPL scripts and test cases (`.can`)
 - Flash ECUs with HEX, S19 or BIN files
 - Save HTML reports, CAN logs (`.asc`) and Ethernet logs (`.pcap`) automatically

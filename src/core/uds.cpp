@@ -29,7 +29,43 @@ const char* nrcName(uint8_t n) {
     case 0x78: return "responsePending";
     case 0x7E: return "subFunctionNotSupportedInActiveSession";
     case 0x7F: return "serviceNotSupportedInActiveSession";
-    default: return "unknown NRC";
+    case 0x38: return "secureDataTransmissionRequired";
+    case 0x39: return "secureDataTransmissionNotAllowed";
+    case 0x3A: return "secureDataVerificationFailed";
+    case 0x50: return "certificateInvalidTimePeriod";
+    case 0x51: return "certificateInvalidSignature";
+    case 0x52: return "certificateInvalidChainOfTrust";
+    case 0x53: return "certificateInvalidType";
+    case 0x54: return "certificateInvalidFormat";
+    case 0x55: return "certificateInvalidContent";
+    case 0x56: return "certificateInvalidScope";
+    case 0x57: return "certificateInvalid";
+    case 0x58: return "ownershipVerificationFailed";
+    case 0x59: return "challengeCalculationFailed";
+    case 0x5A: return "settingAccessRightsFailed";
+    case 0x5B: return "sessionKeyCreationFailed";
+    case 0x5C: return "configurationDataUsageFailed";
+    case 0x5D: return "deAuthenticationFailed";
+    case 0x81: return "rpmTooHigh";
+    case 0x82: return "rpmTooLow";
+    case 0x83: return "engineIsRunning";
+    case 0x84: return "engineIsNotRunning";
+    case 0x85: return "engineRunTimeTooLow";
+    case 0x86: return "temperatureTooHigh";
+    case 0x87: return "temperatureTooLow";
+    case 0x88: return "vehicleSpeedTooHigh";
+    case 0x89: return "vehicleSpeedTooLow";
+    case 0x8A: return "throttlePedalTooHigh";
+    case 0x8B: return "throttlePedalTooLow";
+    case 0x8C: return "transmissionRangeNotInNeutral";
+    case 0x8D: return "transmissionRangeNotInGear";
+    case 0x8F: return "brakeSwitchNotClosed";
+    case 0x90: return "shifterLeverNotInPark";
+    case 0x91: return "torqueConverterClutchLocked";
+    case 0x92: return "voltageTooHigh";
+    case 0x93: return "voltageTooLow";
+    case 0x94: return "resourceTemporarilyNotAvailable";
+    default: return n >= 0xF0 && n <= 0xFE ? "manufacturerSpecificConditionsNotCorrect" : "unknown NRC";
     }
 }
 const char* sidName(uint8_t s) {
@@ -40,6 +76,7 @@ const char* sidName(uint8_t s) {
     case 0x19: return "ReadDTCInformation";
     case 0x22: return "ReadDataByIdentifier";
     case 0x23: return "ReadMemoryByAddress";
+    case 0x24: return "ReadScalingDataByIdentifier";
     case 0x27: return "SecurityAccess";
     case 0x28: return "CommunicationControl";
     case 0x29: return "Authentication";
@@ -55,7 +92,10 @@ const char* sidName(uint8_t s) {
     case 0x38: return "RequestFileTransfer";
     case 0x3D: return "WriteMemoryByAddress";
     case 0x3E: return "TesterPresent";
+    case 0x84: return "SecuredDataTransmission";
     case 0x85: return "ControlDTCSetting";
+    case 0x86: return "ResponseOnEvent";
+    case 0x87: return "LinkControl";
     default: return "Service";
     }
 }

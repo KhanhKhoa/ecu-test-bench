@@ -480,7 +480,8 @@ void FlashRunner::note(LogEntry::K k, const std::string& id, const std::string& 
 }
 void FlashRunner::traffic(uint64_t ns, bool tx, const Bytes& d, double ms) {
     if (!item_) return;
-    auto e = udsEntry((ns - t0_) / 1e9, tx, d, ms);
+    if (tx) lastReq_.assign(d.begin(), d.begin() + std::min<size_t>(d.size(), 256));
+    auto e = udsEntry((ns - t0_) / 1e9, tx, d, ms, lastReq_);
     // Long transfers: the first 2000 blocks and the last 200 are listed, irregular responses always.
     if (e.block && (e.k == LogEntry::Tx || e.k == LogEntry::Rx)) {
         const size_t head = 4000, tail = 400;
@@ -519,7 +520,10 @@ bool FlashRunner::ask(const FlashStep& s, const Bytes& q, const std::vector<int>
         if (!quiet) log("  > " + (q.size() > 32 ? hex(q.data(), 32) + strf(" ... (%zu bytes)", q.size()) : hex(q)));
         auto r = uds_->request(q, {}, &s.tm, s.kind == FlashStep::Functional);
         if (cancel_) return err = "Stopped by user", false;
-        if (!quiet) log("  < " + r.describe() + strf("  (%.1f ms)", r.ms));
+        if (!quiet) {
+            log("  < " + r.describe() + strf("  (%.1f ms)", r.ms));
+            for (auto& l : r.explain(q)) log("      " + l);
+        }
         if (r.kind == UdsResponse::Timeout || r.kind == UdsResponse::Error || r.kind == UdsResponse::Suppressed) note(r.kind == UdsResponse::Suppressed ? LogEntry::Info : LogEntry::Warning, "", r.describe());
         resp = r.data;
         bool again = r.kind == UdsResponse::Timeout || (r.kind == UdsResponse::Negative && r.nrc == 0x21);

@@ -45,7 +45,10 @@ struct UdsResponse {
     double ms = 0;
     std::string error;
     std::string describe() const;
+    std::vector<std::string> explain(const Bytes& req) const;  // what it means, one fact per line
 };
+// Meaning of a response. req: the request it belongs to, needed to separate several DIDs.
+std::vector<std::string> decodeUds(const Bytes& resp, const Bytes& req = {});
 const char* nrcName(uint8_t nrc);
 const char* sidName(uint8_t sid);
 

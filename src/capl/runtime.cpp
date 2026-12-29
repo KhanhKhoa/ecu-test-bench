@@ -350,7 +350,10 @@ std::unique_ptr<UdsClient>& Runtime::uds(std::string& err) {
     if (!uds_) {
         auto t = cfg.doip ? makeDoipTransport(cfg.ip, err, &dcancel_) : makeIsoTpTransport(port, cfg.tp, &dcancel_);
         if (t) uds_ = std::make_unique<UdsClient>(std::move(t), cfg.timing);
-        if (uds_) uds_->onTraffic = [this](uint64_t ns, bool tx, const Bytes& d, double ms) { note(udsEntry((double)(int64_t)(ns - t0_) / 1e9, tx, d, ms)); };
+        if (uds_) uds_->onTraffic = [this, req = Bytes()](uint64_t ns, bool tx, const Bytes& d, double ms) mutable {
+            if (tx) req = d;
+            note(udsEntry((double)(int64_t)(ns - t0_) / 1e9, tx, d, ms, req));
+        };
     }
     return uds_;
 }

@@ -20,4 +20,5 @@ Report gồm kết quả chung, cấu hình đã dùng (kênh, địa chỉ ch�
 - Giờ lấy trên PC: lúc giao request để gửi và lúc nhận xong response, không phải timestamp phần cứng.
 - Các block 0x36 được gộp trong một dòng, bấm để mở. Transfer dài hơn khoảng 2200 block thì chỉ liệt kê khoảng 2000 block đầu và 200 block cuối, cùng mọi response bất thường ở giữa.
 - CAPL: frame do event handler gửi (ví dụ cyclic timer) không ghi vào report, để không che luồng test. Frame nhận được ghi khi test chờ nó bằng `testWaitForMessage`.
+- Dưới mỗi response có phần giải nghĩa: lý do bị từ chối (NRC), session và P2/P2*, VIN và các DID dạng chữ, mã lỗi (ví dụ `U0100-87`) kèm trạng thái. Trang Diagnostics và lệnh `kbench-cli uds` cũng hiện như vậy. Dữ liệu do nhà sản xuất tự định nghĩa thì giữ nguyên hex.
 - Seed và key của SecurityAccess xuất hiện trong report như mọi request khác.

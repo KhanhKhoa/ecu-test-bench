@@ -11,8 +11,9 @@ struct LogEntry {
     std::string id, text;
     double ms = -1;      // Rx: time since the request was sent
     bool block = false;  // TransferData traffic, folded in the report
+    std::vector<std::string> detail;  // decoded response
 };
-LogEntry udsEntry(double t, bool tx, const Bytes& d, double ms = -1);
+LogEntry udsEntry(double t, bool tx, const Bytes& d, double ms = -1, const Bytes& req = {});
 std::string frameText(const CanFrame& f, const DbcMessage* m);
 
 struct ReportItem {

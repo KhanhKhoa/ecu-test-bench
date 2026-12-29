@@ -8,7 +8,7 @@ namespace bb {
 static std::string bytesText(const Bytes& d, size_t max) {
     return d.size() <= max ? hex(d) : hex(d.data(), max) + strf(" ... (%zu bytes)", d.size());
 }
-LogEntry udsEntry(double t, bool tx, const Bytes& d, double ms) {
+LogEntry udsEntry(double t, bool tx, const Bytes& d, double ms, const Bytes& req) {
     LogEntry e;
     e.t = t;
     e.ms = ms;
@@ -26,6 +26,7 @@ LogEntry udsEntry(double t, bool tx, const Bytes& d, double ms) {
     }
     e.block = sid == 0x36;
     e.text = bytesText(d, e.block ? 16 : 256);
+    if (!tx && (!e.block || e.k == LogEntry::RxNegative)) e.detail = decodeUds(d, req);
     return e;
 }
 std::string frameText(const CanFrame& f, const DbcMessage* m) {
@@ -70,7 +71,7 @@ std::string ReportDoc::html() const {
     auto esc = [](const std::string& s) { return htmlEscape(s); };
     std::string s = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>" + esc(title) + (ok ? " - passed" : " - failed") + R"(</title><style>
 body{font:14px/1.5 "Segoe UI",sans-serif;max-width:1180px;margin:32px auto;padding:0 20px;color:#1f2328;background:#fff}
-h1{font-size:23px;margin:0}h2{font-size:16px;margin:28px 0 8px}.dim,.t{color:#656d76}
+h1{font-size:23px;margin:0}h2{font-size:16px;margin:28px 0 8px}.dim,.t,.d{color:#656d76}.d{padding-left:14px;white-space:pre-wrap}
 .sum{margin:16px 0;padding:12px 16px;border-radius:8px;background:#e8f5ec;border:1px solid #a9d8b8}.sum.bad{background:#fdeceb;border-color:#f0b4b0}
 .sum b{font-size:16px}table{border-collapse:collapse;width:100%}td,th{padding:4px 10px;text-align:left;vertical-align:top;border-top:1px solid #eaecef}
 th{color:#656d76;font-weight:400;border-top:0;white-space:nowrap}.kv{width:auto}.kv td{border:0;padding:1px 24px 1px 0}.kv td:last-child{overflow-wrap:anywhere}
@@ -115,6 +116,7 @@ button{font:13px "Segoe UI",sans-serif;padding:3px 10px;border:1px solid #d3d7dc
         s += "<tr><td>" + wall(start, e.t, "%H:%M:%S", true) + strf("</td><td class=\"t\">%.3f</td><td class=\"%s\">%s</td><td>", e.t, css[e.k], label[e.k]);
         if (!e.id.empty()) s += strf("<span class=\"%s\">", e.k >= LogEntry::Rx ? css[e.k] : "") + esc(e.id) + "</span> &nbsp;";
         s += e.k >= LogEntry::Tx ? "<code>" + esc(e.text) + "</code>" : esc(e.text);
+        for (auto& l : e.detail) s += "<div class=\"d\">" + esc(l) + "</div>";
         s += "</td><td class=\"t n\">" + (e.ms >= 0 ? strf("%.1f ms", e.ms) : "") + "</td></tr>\n";
     };
     for (size_t i = 0; i < items.size(); i++) {

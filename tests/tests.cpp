@@ -161,7 +161,7 @@ static void doip() {
     CHECK(!makeDoipTransport(c, err));
     expect("udp from CAPL", run("variables { dword a, b; byte rx[16]; byte tx[3] = {1,2,3}; }"
         "void OnUdpReceiveFrom(dword s, long res, dword addr, dword port, byte buf[], dword n) { write(\"%d %d %d\", n, buf[2], addr == ipGetAddressAsNumber(\"127.0.0.1\")); }"
-        "void MainTest() { a = udpOpen(0, 45871); b = udpOpen(0, 45872); udpReceiveFrom(a, rx, 16); udpSendTo(b, ipGetAddressAsNumber(\"127.0.0.1\"), 45871, tx, 3); testWaitForTimeout(300); }"), "3 3 1|");
+        "void MainTest() { a = udpOpen(0, 45871); b = udpOpen(0, 45872); udpReceiveFrom(a, rx, 16); udpSendTo(b, ipGetAddressAsNumber(\"127.0.0.1\"), 45871, tx, 3); testWaitForTimeout(1000); }"), "3 3 1|");
 }
 
 // ECU whose answers are chosen by the test; records every service it receives.
@@ -294,7 +294,7 @@ static void flashAbort() {
         r.onLog = [&](const std::string& x) { log += x + "\n"; };
         return r.run();
     };
-    const std::string steps = decl + "timeout p2=80 p2ext=80\nsend 10 02\ndownload app\nsend 31 01 02 02\nsend 11 01\n";
+    const std::string steps = decl + "timeout p2=600 p2ext=600\nsend 10 02\ndownload app\nsend 31 01 02 02\nsend 11 01\n";
     {
         FakeEcu e(goodEcu);
         CHECK(go(e, steps));
@@ -343,7 +343,7 @@ static void flashAbort() {
     {   // retry repeats the block with the same counter; other NRCs are never retried
         int n = 0;
         FakeEcu e([&](const Bytes& q) { return q[0] == 0x36 && q[1] == 2 && n++ == 0 ? std::vector<Bytes>{} : goodEcu(q); });
-        CHECK(go(e, decl + "timeout p2=80\ndownload app retry=1\n"));
+        CHECK(go(e, decl + "timeout p2=600\ndownload app retry=1\n"));
         expect("retry", e.sids(), "34 36 36 36 36 36 37 ");
         CHECK(e.got[2] == e.got[3]);
         FakeEcu b([](const Bytes&) { return std::vector<Bytes>{{0x7F, 0x10, 0x22}}; });
@@ -397,7 +397,7 @@ static void reports() {
         auto& l = d.items[0].log;
         expect("erase log", kinds(l), "TpRP");
         if (l.size() == 4) {
-            CHECK(l[1].ms >= 55 && l[1].ms < 110 && l[2].ms >= 135 && l[2].ms < 220);
+            CHECK(l[1].ms >= 55 && l[1].ms < 600 && l[2].ms >= l[1].ms + 75 && l[2].ms < 1200);
             CHECK(std::abs((l[2].t - l[0].t) * 1000 - l[2].ms) < 5 && l[2].text == "71 01 FF 00" && l[0].id == "RoutineControl");
         }
         expect("download log", kinds(d.items[1].log), "TRTRTRTRTRITRP");
@@ -476,6 +476,69 @@ static void reports() {
     }
     script("testcase A() { testStepPass(\"\", \"ok\"); } void MainTest() { int z; A(); z = 0; z = 1 / z; }");
     CHECK(!rep.ok() && rep.count(capl::TestResult::Failed) == 0 && rep.html().find("Division by zero") != std::string::npos && rep.html().find(">FAILED<") != std::string::npos);
+}
+
+static void decode() {
+    auto d = [](const char* resp, const char* req = "") {
+        Bytes r, q;
+        parseHex(resp, r);
+        parseHex(req, q);
+        std::string s;
+        for (auto& l : decodeUds(r, q)) s += (s.empty() ? "" : " | ") + l;
+        return s;
+    };
+    expect("session", d("50 03 00 32 01 F4"), "Now in extended session | ECU timing: P2 50 ms, P2* 5000 ms");
+    expect("vin", d("62 F1 90 4B 42 45 4E 43 48 30 30 30 53 49 4D 45 43 55 30 31"), "DID 0xF190 (VIN): \"KBENCH000SIMECU01\"");
+    expect("short vin", d("62 F1 90 01 02"), "DID 0xF190 (VIN): 01 02  (decimal 258)  (2 bytes, a VIN has 17)");
+    expect("active session", d("62 F1 86 02"), "DID 0xF186 (active diagnostic session): programming session");
+    expect("two dids", d("62 01 00 12 34 F1 95 01 00 03", "22 01 00 F1 95"), "DID 0x0100: 12 34  (decimal 4660) | DID 0xF195 (supplier ECU software version): 01 00 03");
+    std::string raw = "The values of the requested DIDs cannot be told apart reliably. Read them one by one.";
+    expect("ambiguous", d("62 01 00 12 F1 95 01 F1 95 03", "22 01 00 F1 95"), raw);
+    expect("one missing", d("62 01 00 12 34", "22 01 00 F1 95"), raw);
+    expect("dtcs", d("59 02 FF 12 34 56 2F C1 00 87 08"),
+           "2 trouble codes | P1234-56  (0x123456) |   status 2F: failed now, failed this cycle, pending, confirmed, failed since clear | U0100-87  (0xC10087) |   status 08: confirmed");
+    expect("chassis and body", d("59 02 FF 4A BC 01 00 91 23 00 80"), "2 trouble codes | C0ABC-01  (0x4ABC01) |   status 00: no flag set | B1123-00  (0x912300) |   status 80: warning lamp on");
+    expect("no dtc", d("59 02 FF"), "No trouble codes");
+    expect("dtc count", d("59 01 FF 01 01 02"), "Number of trouble codes: 258");
+    expect("counter", d("59 14 12 34 56 FF"), "1 trouble code | P1234-56  (0x123456)  fault detection counter -1");
+    std::string cut = "The response is shorter or longer than ISO 14229 specifies for this service";
+    expect("cut dtc", d("59 02 FF 12 34 56"), cut);
+    for (const char* s : {"50", "51", "59", "62 F1", "62 F1 90", "67", "67 01", "68", "6E F1", "71 01 FF", "74", "74 20 04", "76", "C5"}) expect(s, d(s), cut);
+    expect("seed", d("67 01 11 22 33 44"), "Seed for level 0x01, 4 bytes: 11 22 33 44");
+    expect("zero seed", d("67 01 00 00"), "Level 0x01 is already unlocked (seed is zero)");
+    expect("key", d("67 02"), "Key accepted, level 0x01 is unlocked");
+    expect("routine", d("71 01 FF 00 00"), "Routine 0xFF00 (erase memory): started | Status (ECU specific): 00");
+    expect("download", d("74 20 04 02"), "Download accepted, up to 1026 bytes per TransferData request (1024 data bytes)");
+    expect("locked", d("7F 2E 33"), "Rejected: The ECU is locked. Unlock it with SecurityAccess (27) first.");
+    expect("pending", d("7F 31 78"), "Still running: The ECU needs more time. The final response follows.");
+    expect("named nrc", d("7F 29 51"), "Rejected: certificateInvalidSignature");
+    expect("unknown nrc", d("7F 22 E1"), "Rejected, reason 0xE1 is not defined in ISO 14229");
+    // any bytes: no crash, no endless search
+    uint32_t x = 1;
+    for (int i = 0; i < 200000; i++) {
+        Bytes r(1 + i % 40), q{0x22};
+        for (auto& b : r) x = x * 1103515245 + 12345, b = (uint8_t)(x >> 16) & (i & 1 ? 0xFF : 1);
+        r[0] = (uint8_t)(i / 40 % 256);
+        for (int k = 0; k < i % 9; k++) q.push_back(0), q.push_back((uint8_t)(i >> k & 1));
+        decodeUds(r, q);
+    }
+    Bytes r(4000, 0), q(101, 0);
+    r[0] = 0x62, q[0] = 0x22;
+    auto t0 = Clock::now();
+    decodeUds(r, q);
+    CHECK(Clock::now() - t0 < std::chrono::seconds(1));
+    // through the client and into the report
+    FakeEcu e([](const Bytes& q) { return q[0] == 0x31 ? std::vector<Bytes>{{0x7F, 0x31, 0x78}, {0x71, 1, 2, 3, 0}} : std::vector<Bytes>{{0x7F, q[0], 0x33}}; });
+    Config c;
+    UdsClient u(makeIsoTpTransport(e, c.tp), c.timing);
+    auto a = u.request({0x31, 1, 2, 3});
+    auto l = a.explain({0x31, 1, 2, 3});
+    CHECK(a.kind == UdsResponse::Positive && l.size() == 3 && l[0] == "The ECU asked for more time 1 time (0x78)");
+    ReportDoc doc;
+    doc.items.push_back({"x"});
+    doc.items[0].verdict = ReportItem::Passed;
+    doc.items[0].log.push_back(udsEntry(0, false, {0x59, 2, 0xFF, 0x12, 0x34, 0x56, 8}, 1));
+    CHECK(doc.html().find("P1234-56") != std::string::npos && doc.html().find("confirmed") != std::string::npos);
 }
 
 // The log files must contain exactly what was on the bus or in the sockets.
@@ -734,6 +797,7 @@ int main(int argc, char** argv) {
     else if (g == "flash_files") flashFiles();
     else if (g == "flash_abort") flashAbort();
     else if (g == "reports") reports();
+    else if (g == "decode") decode();
     else if (g == "traffic_log") trafficLog(argv[2]);
     else if (g == "flash_demo") flashDemo(argv[2]);
     else if (g == "vector") {

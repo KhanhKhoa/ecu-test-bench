@@ -15,7 +15,7 @@ add_compile_definitions(_CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
 
 add_library(core STATIC
   src/core/common.cpp src/core/xl_bus.cpp src/core/sim.cpp src/core/isotp.cpp src/core/uds.cpp
-  src/core/net.cpp src/core/dbc.cpp src/core/config.cpp src/core/flash.cpp src/core/report.cpp src/core/traffic.cpp
+  src/core/net.cpp src/core/dbc.cpp src/core/config.cpp src/core/flash.cpp src/core/report.cpp src/core/traffic.cpp src/core/decode.cpp
   src/capl/compiler.cpp src/capl/vm.cpp src/capl/runtime.cpp src/capl/builtins.cpp)
 target_link_libraries(core PUBLIC ws2_32 winmm)
 
@@ -36,7 +36,7 @@ add_executable(tests tests/tests.cpp)
 target_link_libraries(tests core)
 add_dependencies(tests mock_vxlapi)
 # Groups are independent processes: run with ctest -j
-foreach(g language messages diag_can diag_canfd doip flash_files flash_abort flash_demo reports traffic_log vector speed)
+foreach(g language messages decode diag_can diag_canfd doip flash_files flash_abort flash_demo reports traffic_log vector speed)
   add_test(NAME ${g} COMMAND tests ${g} ${CMAKE_SOURCE_DIR}/examples $<TARGET_FILE:mock_vxlapi>)
 endforeach()
 set_tests_properties(speed PROPERTIES RUN_SERIAL TRUE)
