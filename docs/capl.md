@@ -7,6 +7,7 @@ Hỗ trợ:
 - `includes`, `variables`, hàm, `testcase`, `testfunction`, `MainTest`, struct, enum, mảng nhiều chiều, tham chiếu. Biến cục bộ là static như CAPL.
 - Sự kiện: `on start / preStart / preStop / stopMeasurement / message / timer / key / errorFrame / signal / sysvar / diagResponse`.
 - Message: selector (`byte()`, `word()`, `dlc`, `id`, `can`, `FDF`, `BRS`...), signal theo DBC (`msg.Sig`, `msg.Sig.phys`, `$Sig`).
+- `flashRun("app.flash")`: chạy cả quy trình flash trong test case, có thể gây lỗi có chủ đích. Xem [Test bootloader](flash.md#test-bootloader-fbl).
 - Khoảng 90 hàm: `write`, `output`, `setTimer`, chuỗi, toán, `testStep*`, `testWaitFor*`, `diag*`, `udp*`. Danh sách đầy đủ ở `src/capl/builtins.cpp`.
 
 Khác với CANoe:

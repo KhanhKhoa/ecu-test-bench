@@ -233,6 +233,8 @@ struct Parser {
     }
 
     // {addr} {end} {size} {crc32} {crc16}: current area. {size:app}: whole file. {addr.3}: 3 bytes wide.
+    uint32_t badCrc = 0;
+    mutable uint32_t crcs = 0;
     std::string expand(int no, const std::string& s, const Segment* cur) const {
         std::string o;
         for (size_t i = 0; i < s.size();) {
@@ -273,6 +275,7 @@ struct Parser {
             else if (k == "crc32" || k == "crc16") {
                 if (hasWidth) fail(no, "{" + k + "} has a fixed width");
                 v = k == "crc32" ? crc32(data->data(), data->size()) : crc16(data->data(), data->size());
+                if (++crcs == badCrc) v ^= k == "crc32" ? 0xFFFFFFFF : 0xFFFF;
                 width = k == "crc32" ? 4 : 2;
             } else fail(no, "unknown placeholder {" + k + "}");
             if (width < 8 && v >> (8 * width)) fail(no, strf("the value of {%s} does not fit into %d byte(s)", k.c_str(), width));
@@ -432,13 +435,14 @@ struct Parser {
 };
 }  // namespace
 
-bool FlashPlan::load(const std::string& path, const UdsTiming& def, std::string& err) {
+bool FlashPlan::load(const std::string& path, const UdsTiming& def, std::string& err, uint32_t badCrc) {
     *this = FlashPlan{};
     this->path = path;
     std::string t;
     if (!readFile(path, t)) return err = "Cannot open " + path, false;
     size_t s = path.find_last_of("\\/");
     Parser p{*this, s == std::string::npos ? "" : path.substr(0, s + 1), def};
+    p.badCrc = badCrc;
     try {
         auto ls = Parser::split(t);
         p.run(ls, 0, ls.size(), nullptr);
@@ -447,6 +451,12 @@ bool FlashPlan::load(const std::string& path, const UdsTiming& def, std::string&
         return err = path.substr(s + 1) + strf("(%d): ", e.first) + e.second, false;
     }
     if (steps.empty()) return err = path + ": the sequence is empty", false;
+    if (badCrc) {  // find the step by comparing with the unchanged sequence
+        FlashPlan ok;
+        if (!ok.load(path, def, err)) return false;
+        for (size_t i = 0; i < steps.size() && i < ok.steps.size() && badStep < 0; i++)
+            if (steps[i].req != ok.steps[i].req || steps[i].exitData != ok.steps[i].exitData) badStep = (int)i;
+    }
     return true;
 }
 
@@ -467,6 +477,45 @@ std::string FlashStep::describe(bool withTitle) const {
     case Reconnect: return s + strf("Reconnect, up to %u ms", ms);
     default: return s + (ms ? strf("Tester present every %u ms", ms) : "Tester present off");
     }
+}
+
+// ---------------------------------------------------------------- injected errors
+bool FlashFault::parse(const std::string& text, std::string& err) {
+    *this = {};
+    std::istringstream in(text);
+    std::string w, rest;
+    if (!(in >> w)) return true;
+    static const std::pair<const char*, Kind> kinds[] = {{"counter", Counter}, {"skip", Skip}, {"data", Data}, {"stop", Stop}, {"crc", Crc}, {"key", Key}, {"omit", Omit}};
+    for (auto& [n, k] : kinds) if (lower(w) == n) kind = k;
+    if (!kind) return err = "unknown error '" + w + "', use counter, skip, data, stop, crc, key or omit", false;
+    if (kind == Omit) {
+        std::getline(in, rest);
+        if (!parseHex(rest, req) || req.empty()) return err = "omit needs the first bytes of a request in hex, e.g. omit 31 01 FF 00", false;
+        return true;
+    }
+    while (in >> w) {
+        size_t e = w.find('=');
+        std::string k = lower(w.substr(0, e));
+        uint32_t v = 0;
+        bool blockKind = kind != Crc && kind != Key;
+        if (e == std::string::npos || !parseUInt(w.substr(e + 1), v) || !v) return err = "'" + w + "': expected name=number, counted from 1", false;
+        if (blockKind && k == "block") block = v;
+        else if (blockKind && k == "download") download = v;
+        else if (kind == Crc && k == "nth") nth = v;
+        else return err = "unknown option '" + w + "'", false;
+    }
+    return true;
+}
+bool FlashRunner::omits(uint8_t sid) const { return fault.kind == FlashFault::Omit && fault.req.size() == 1 && fault.req[0] == sid; }
+bool FlashRunner::omitted(const FlashStep& s) const {
+    if (s.kind == FlashStep::Security) return omits(0x27);
+    if (s.kind != FlashStep::Send && s.kind != FlashStep::Functional) return false;
+    return fault.kind == FlashFault::Omit && s.req.size() >= fault.req.size() && std::equal(fault.req.begin(), fault.req.end(), s.req.begin());
+}
+void FlashRunner::inject(const std::string& what) {
+    faultDone = true;
+    log("  Injected error: " + what);
+    note(LogEntry::Warning, "Injected error", what);
 }
 
 // ---------------------------------------------------------------- execution
@@ -516,16 +565,18 @@ bool FlashRunner::connect(std::string& err) {
 // Sends one service and accepts only the response it asked for.
 bool FlashRunner::ask(const FlashStep& s, const Bytes& q, const std::vector<int>& expect, Bytes& resp, std::string& err, bool quiet) {
     for (int attempt = 0;; attempt++) {
-        if (cancel_) return err = "Stopped by user", false;
+        if (cancel_) return code = -4, err = "Stopped by user", false;
         if (!quiet) log("  > " + (q.size() > 32 ? hex(q.data(), 32) + strf(" ... (%zu bytes)", q.size()) : hex(q)));
         auto r = uds_->request(q, {}, &s.tm, s.kind == FlashStep::Functional);
-        if (cancel_) return err = "Stopped by user", false;
+        if (cancel_) return code = -4, err = "Stopped by user", false;
         if (!quiet) {
             log("  < " + r.describe() + strf("  (%.1f ms)", r.ms));
             for (auto& l : r.explain(q)) log("      " + l);
         }
         if (r.kind == UdsResponse::Timeout || r.kind == UdsResponse::Error || r.kind == UdsResponse::Suppressed) note(r.kind == UdsResponse::Suppressed ? LogEntry::Info : LogEntry::Warning, "", r.describe());
         resp = r.data;
+        failedSid = q[0];
+        code = r.kind == UdsResponse::Negative ? r.nrc : r.kind == UdsResponse::Timeout ? -1 : r.kind == UdsResponse::Positive ? -2 : -4;
         bool again = r.kind == UdsResponse::Timeout || (r.kind == UdsResponse::Negative && r.nrc == 0x21);
         if (again && attempt < s.retry) {
             log(strf("  Retry %d of %d: ", attempt + 1, s.retry) + r.describe());
@@ -533,7 +584,7 @@ bool FlashRunner::ask(const FlashStep& s, const Bytes& q, const std::vector<int>
             if (r.kind == UdsResponse::Negative) sleep(100);
             continue;
         }
-        if (r.kind == UdsResponse::Suppressed) return expect.empty() ? true : (err = "No response, although one is expected", false);
+        if (r.kind == UdsResponse::Suppressed) return expect.empty() ? true : (code = -1, err = "No response, although one is expected", false);
         if (r.kind == UdsResponse::Negative && std::find(s.allow.begin(), s.allow.end(), r.nrc) != s.allow.end()) {
             log(strf("  NRC 0x%02X is accepted here (allow=)", r.nrc));
             note(LogEntry::Info, "", strf("NRC 0x%02X is accepted here (allow=)", r.nrc));
@@ -563,6 +614,7 @@ bool FlashRunner::security(const FlashStep& s, std::string& err) {
     }
     Bytes q{0x27, (uint8_t)(s.level + 1)};
     q.insert(q.end(), key.begin(), key.end());
+    if (fault.kind == FlashFault::Key && q.size() > 2) q.back() ^= 0xFF, inject("wrong key");
     return ask(s, q, {0x67, s.level + 1}, r, err);
 }
 
@@ -571,7 +623,11 @@ bool FlashRunner::download(const FlashStep& s, std::string& err) {
     Bytes q{0x34, s.format, (uint8_t)(s.sizeLen << 4 | s.addrLen)}, r;
     putBe(q, s.seg.addr, s.addrLen);
     putBe(q, d.size(), s.sizeLen);
-    if (!ask(s, q, {0x74}, r, err)) return false;
+    downloads_++;
+    const bool here = fault.download == downloads_;
+    const size_t at = here && (fault.kind == FlashFault::Counter || fault.kind == FlashFault::Skip || fault.kind == FlashFault::Data || fault.kind == FlashFault::Stop) ? fault.block : 0;
+    if (omits(0x34)) inject("RequestDownload left out"), r = {0x74, 0x10, 0x82};
+    else if (!ask(s, q, {0x74}, r, err)) return false;
     size_t n = r.size() > 1 ? r[1] >> 4 : 0;
     if (!n || n > 8 || r.size() < 2 + n) return err = "RequestDownload: maxNumberOfBlockLength is missing in the response: " + hex(r), false;
     uint64_t block = 0;
@@ -584,14 +640,28 @@ bool FlashRunner::download(const FlashStep& s, std::string& err) {
     log(strf("  TransferData: %zu blocks of up to %zu data bytes (ECU allows %llu)", blocks, chunk, (unsigned long long)ecu));
     auto t0 = Clock::now(), shown = t0;
     uint8_t cnt = 1;
-    for (size_t pos = 0, no = 1; pos < d.size(); no++, cnt++) {
+    if (omits(0x36)) inject("TransferData left out");
+    for (size_t pos = 0, no = 1; pos < d.size() && !omits(0x36); no++, cnt++) {
         size_t k = std::min(chunk, d.size() - pos);
-        q.assign({0x36, cnt});
+        uint8_t c = cnt;
+        if (no == at && fault.kind == FlashFault::Skip) {
+            inject(strf("block %zu left out", no));
+            pos += k;
+            continue;
+        }
+        if (no == at && fault.kind == FlashFault::Counter) c++, inject(strf("block %zu sent with counter %02X instead of %02X", no, c, cnt));
+        q.assign({0x36, c});
         q.insert(q.end(), d.begin() + pos, d.begin() + pos + k);
+        if (no == at && fault.kind == FlashFault::Data) q[2] ^= 0xFF, inject(strf("first data byte of block %zu inverted", no));
         // A repeated block keeps its counter: the ECU then confirms it without programming it twice.
-        if (!ask(s, q, {0x76, cnt}, r, err, true)) return err = strf("Block %zu of %zu at 0x%08X: ", no, blocks, s.seg.addr + (uint32_t)pos) + err, false;
+        if (!ask(s, q, {0x76, c}, r, err, true)) return err = strf("Block %zu of %zu at 0x%08X: ", no, blocks, s.seg.addr + (uint32_t)pos) + err, false;
         pos += k;
         sent += k;
+        if (no == at && fault.kind == FlashFault::Stop) {
+            inject(strf("stopped after block %zu", no));
+            code = -3;
+            return err = strf("Stopped after block %zu of %zu, as requested", no, blocks), false;
+        }
         if (Clock::now() - shown > std::chrono::seconds(5)) {
             shown = Clock::now();
             log(strf("  %zu of %zu bytes (%.0f %%)", pos, d.size(), 100.0 * pos / d.size()));
@@ -602,6 +672,7 @@ bool FlashRunner::download(const FlashStep& s, std::string& err) {
     log("  " + rate);
     if (dropped_) rate += strf(". %zu regular entries in the middle of the transfer are not listed", dropped_);
     note(LogEntry::Info, "", rate);
+    if (omits(0x37)) return inject("RequestTransferExit left out"), true;
     q.assign({0x37});
     q.insert(q.end(), s.exitData.begin(), s.exitData.end());
     return ask(s, q, {0x77}, r, err);
@@ -646,6 +717,8 @@ bool FlashRunner::step(const FlashStep& s, std::string& err) {
             if (last != shown) note(LogEntry::Info, "", "Not reachable yet: " + last), shown = last;
             if (!sleep(100)) return err = "Stopped by user", false;
         } while (Clock::now() < end);
+        code = -1;
+        failedSid = 0x3E;
         return err = "ECU does not answer: " + last, false;
     }
     }
@@ -666,6 +739,10 @@ bool FlashRunner::run() {
     for (auto& f : plan.files) log("File " + f);
     log(cfg_.doip ? strf("DoIP %s:%u, ECU address 0x%04X", cfg_.ip.ip.c_str(), cfg_.ip.port, cfg_.ip.target) : strf("CAN%d, request 0x%X, response 0x%X", cfg_.tp.ch, cfg_.tp.txId, cfg_.tp.rxId));
     std::string err;
+    code = -4;
+    failedSid = 0;
+    faultDone = false;
+    downloads_ = 0;
     bool ok = connect(err);
     for (size_t i = 0; ok && i < plan.steps.size(); i++) {
         current = (int)i;
@@ -674,6 +751,15 @@ bool FlashRunner::run() {
         item_->start = (nowNs() - t0_) / 1e9;
         blocks_.clear();
         dropped_ = 0;
+        if (omitted(plan.steps[i])) {
+            inject("step left out");
+            item_->verdict = ReportItem::Skipped;
+            item_ = nullptr;
+            continue;
+        }
+        if ((int)i == plan.badStep) inject("wrong CRC");
+        code = -4;
+        failedSid = 0;
         ok = step(plan.steps[i], err);
         note(ok ? LogEntry::Pass : LogEntry::Fail, "", ok ? "Step passed" : err);
         item_->duration = (nowNs() - t0_) / 1e9 - item_->start;
@@ -683,6 +769,7 @@ bool FlashRunner::run() {
     }
     uds_.reset();
     failed = !ok;
+    if (ok) code = 0, failedSid = 0;
     if (ok) current = (int)plan.steps.size();
     double sec = std::chrono::duration<double>(Clock::now() - t0).count();
     rep_.ok = ok;

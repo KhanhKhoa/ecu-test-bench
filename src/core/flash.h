@@ -49,7 +49,18 @@ struct FlashPlan {
     uint32_t nBs = 0, nCr = 0;   // ISO-TP timeouts, 0 = default
     size_t bytes = 0;
     std::vector<std::string> files;  // summary per firmware file
-    bool load(const std::string& path, const UdsTiming& def, std::string& err);
+    // badCrc: the n-th {crc32} / {crc16} of the sequence gets a wrong value, 0 = none
+    bool load(const std::string& path, const UdsTiming& def, std::string& err, uint32_t badCrc = 0);
+    int badStep = -1;                // the step that contains it
+};
+
+// A deliberate error, to test how the ECU reacts.
+struct FlashFault {
+    enum Kind { None, Counter, Skip, Data, Stop, Crc, Key, Omit } kind = None;
+    uint32_t block = 1, download = 1, nth = 1;  // counted from 1
+    Bytes req;                                  // Omit: requests that start with these bytes are left out
+    // "counter|skip|data|stop [block=n] [download=n]", "crc [nth=n]", "key", "omit <hex>", "" = none
+    bool parse(const std::string& text, std::string& err);
 };
 
 class FlashRunner {
@@ -61,11 +72,20 @@ public:
     void stop() { cancel_ = true; }
     std::function<void(const std::string&)> onLog;
     const FlashPlan plan;
+    FlashFault fault;        // set before run()
+    bool faultDone = false;  // the error was really sent
+    // After run(): 0 finished, >0 NRC, -1 no response, -2 unexpected response content, -3 stopped by the injected error, -4 anything else
+    int code = 0;
+    uint8_t failedSid = 0;   // the service that failed, 0 = none
     std::atomic<int> current{0};
     std::atomic<size_t> sent{0};
     std::atomic<bool> failed{false};
 private:
     bool connect(std::string& err);
+    bool omits(uint8_t sid) const;
+    bool omitted(const FlashStep& s) const;
+    void inject(const std::string& what);
+    uint32_t downloads_ = 0;
     bool step(const FlashStep& s, std::string& err);
     bool ask(const FlashStep& s, const Bytes& q, const std::vector<int>& expect, Bytes& resp, std::string& err, bool quiet = false);
     bool download(const FlashStep& s, std::string& err);

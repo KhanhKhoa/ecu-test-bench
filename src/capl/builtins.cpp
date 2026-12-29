@@ -201,6 +201,8 @@ const Def kDefs[] = {
         c.rt.step(ok ? TestStep::Pass : TestStep::Fail, c.s(0), strf("%s = %g, expected %g..%g", c.rt.prog.dbc->msg[m].sig[s].name.c_str(), v, c.a[2].f, c.a[3].f));
         return I(ok ? 0 : 1); }},
     // --- diagnostics ---
+    {{"flashRun", I32, "s|ss"}, [](C& c) { return I(c.rt.flash(c.s(0), c.n > 1 ? c.s(1) : "")); }},
+    {{"flashFailedService", I32, ""}, [](C& c) { return I(c.rt.flashSid); }},
     {{"diagSendRequest", I32, "q"}, [](C& c) { c.rt.diagSend(refOff(c.a[0])); return I(0); }},
     {{"diagResize", I32, "di"}, [](C& c) {
         if (c.a[1].i < 0 || c.a[1].i > kDiagMax) c.rt.fail("diagResize: invalid size");

@@ -36,13 +36,15 @@ add_executable(tests tests/tests.cpp)
 target_link_libraries(tests core)
 add_dependencies(tests mock_vxlapi)
 # Groups are independent processes: run with ctest -j
-foreach(g language messages decode diag_can diag_canfd doip flash_files flash_abort flash_demo reports traffic_log vector speed)
+foreach(g language messages decode diag_can diag_canfd doip flash_files flash_abort flash_faults flash_demo reports traffic_log vector speed)
   add_test(NAME ${g} COMMAND tests ${g} ${CMAKE_SOURCE_DIR}/examples $<TARGET_FILE:mock_vxlapi>)
 endforeach()
 set_tests_properties(speed PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME demo_module COMMAND kbench-cli run ${CMAKE_SOURCE_DIR}/examples/demo_test.can --config ${CMAKE_SOURCE_DIR}/examples/demo.bbcfg --report ${CMAKE_BINARY_DIR}/demo_test.html)
 set_tests_properties(demo_module PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/examples)
 
+add_test(NAME demo_fbl COMMAND kbench-cli run ${CMAKE_SOURCE_DIR}/examples/fbl_test.can --config ${CMAKE_SOURCE_DIR}/examples/demo.bbcfg --report ${CMAKE_BINARY_DIR}/demo_fbl.html)
+set_tests_properties(demo_fbl PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/examples)
 add_test(NAME demo_flash COMMAND kbench-cli flash ${CMAKE_SOURCE_DIR}/examples/flash/demo.flash --config ${CMAKE_SOURCE_DIR}/examples/demo.bbcfg --report ${CMAKE_BINARY_DIR}/demo_flash.html)
 set_tests_properties(demo_flash PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/examples)
 

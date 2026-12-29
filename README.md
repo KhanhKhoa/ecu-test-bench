@@ -6,6 +6,7 @@ A Windows tool for testing ECUs over CAN, CAN FD and Ethernet. It works with Vec
 - Send UDS requests over CAN or DoIP and see what the response means: positive or negative, reason, trouble codes, VIN
 - Run CAPL scripts and test cases (`.can`)
 - Flash ECUs with HEX, S19 or BIN files
+- Test the bootloader: run flash sequences from CAPL test cases and inject errors such as a wrong CRC, key or block counter
 - Save HTML reports, CAN logs (`.asc`) and Ethernet logs (`.pcap`) automatically
 
 ## Try it without hardware

@@ -1,0 +1,91 @@
+/* Bootloader (FBL) tests: the normal sequence and errors the ECU must reject.
+   Runs against the simulated ECU. For your ECU change kSeq, the raw requests and the expected NRCs.
+   Results of flashRun: 0 = finished, >0 = NRC, -1 = no response, -2 = unexpected response content, -3 = stopped by "stop" */
+includes
+{
+  #include "helpers.cin"
+}
+
+variables
+{
+  char kSeq[64] = "flash/demo.flash";
+}
+
+// To the programming session, still locked
+void toProgramming()
+{
+  udsSend("10 03", "extended session", 0x50);
+  udsSend("10 02", "programming session", 0x50);
+}
+
+testcase FBL_01_CompleteSequence()
+{
+  testCaseTitle("FBL-01", "Complete reprogramming sequence");
+  expectFlash(kSeq, "", 0, 0);
+}
+
+testcase FBL_02_DefaultSession()
+{
+  byte req[11] = { 0x34, 0x00, 0x44, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10 };
+  testCaseTitle("FBL-02", "Download is not possible in the default session");
+  udsSend("10 01", "default session", 0x50);
+  expectNrc(req, elcount(req), 0x7F, "RequestDownload");
+}
+
+testcase FBL_03_Locked()
+{
+  byte req[11] = { 0x34, 0x00, 0x44, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10 };
+  testCaseTitle("FBL-03", "Download is not possible without SecurityAccess");
+  toProgramming();
+  expectNrc(req, elcount(req), 0x33, "RequestDownload");
+}
+
+testcase FBL_04_WrongKey()
+{
+  testCaseTitle("FBL-04", "Wrong key is rejected");
+  expectFlash(kSeq, "key", 0x27, 0x35);
+}
+
+testcase FBL_05_NotErased()
+{
+  testCaseTitle("FBL-05", "Download without erasing first is rejected");
+  expectFlash(kSeq, "omit 31 01 FF 00", 0x34, 0x70);
+}
+
+testcase FBL_06_WrongBlockCounter()
+{
+  testCaseTitle("FBL-06", "Wrong block sequence counter is rejected");
+  expectFlash(kSeq, "counter block=3 download=2", 0x36, 0x73);
+}
+
+testcase FBL_07_MissingBlock()
+{
+  testCaseTitle("FBL-07", "A missing block is noticed");
+  expectFlash(kSeq, "skip block=5 download=2", 0x36, 0x73);
+}
+
+testcase FBL_08_NoRequestDownload()
+{
+  testCaseTitle("FBL-08", "TransferData without RequestDownload is rejected");
+  expectFlash(kSeq, "omit 34", 0x36, 0x24);
+}
+
+testcase FBL_09_CorruptData()
+{
+  testCaseTitle("FBL-09", "Corrupted data is found by the CRC check");
+  expectFlash(kSeq, "data block=4 download=2", 0x31, -2);
+}
+
+testcase FBL_10_WrongCrc()
+{
+  testCaseTitle("FBL-10", "Wrong CRC is reported");
+  expectFlash(kSeq, "crc nth=2", 0x31, -2);
+}
+
+testcase FBL_11_InterruptedAndRepeated()
+{
+  testCaseTitle("FBL-11", "Programming works again after an interrupted download");
+  expectFlash(kSeq, "stop block=10 download=2", 0x36, -3);
+  testWaitForTimeout(200);
+  expectFlash(kSeq, "", 0, 0);
+}

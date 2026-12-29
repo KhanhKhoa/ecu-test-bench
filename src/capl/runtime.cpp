@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "../core/flash.h"
 #include <algorithm>
 #include <cmath>
 
@@ -273,6 +274,8 @@ void Runtime::dispatch(Ev& e, Wait* w) {
         }
         if (w && w->k == Wait::DiagSent && w->id == e.addr) w->done = true;
         if (w && w->k == Wait::DiagResp && (w->any || w->id == e.addr)) w->done = true;
+    } else if (e.k == Ev::FlashDone) {
+        if (w && w->k == Wait::Flash) w->done = true;
     } else if (e.k == Ev::Udp) {
         auto it = udpRx.find(e.i);
         if (it == udpRx.end()) return;
@@ -391,6 +394,74 @@ void Runtime::diagWorker() {
         if (e.r.kind == UdsResponse::Timeout || e.r.kind == UdsResponse::Error) note(TestStep::Warning, "", e.r.describe());
         post(std::move(e));
     }
+}
+
+// Ends the diagnostic connection of the script; the next request opens a new one.
+void Runtime::closeDiag() {
+    { std::lock_guard l(dm_); dcancel_ = true; dq_.clear(); }
+    dcv_.notify_all();
+    if (dth_.joinable()) dth_.join();
+    { std::lock_guard l(um_); uds_.reset(); }
+    dcancel_ = false;
+    if (stopping) throw StopRun{};  // stop() may have set dcancel_ in between
+}
+int Runtime::flash(const std::string& file, const std::string& faultText) {
+    if (handler_) fail("flashRun cannot be used inside event handlers");
+    std::string e, path = file;
+    bool abs = path.size() > 1 && (path[1] == ':' || path[0] == '\\' || path[0] == '/');
+    size_t s = prog.path.find_last_of("\\/");
+    if (!abs && s != std::string::npos) path = prog.path.substr(0, s + 1) + path;
+    FlashFault fault;
+    FlashPlan plan;
+    if (!fault.parse(faultText, e)) fail("flashRun: " + e);
+    if (!plan.load(path, cfg.timing, e, fault.kind == FlashFault::Crc ? fault.nth : 0)) fail("flashRun: " + e);
+    closeDiag();  // the sequence has its own connection; an ECU usually accepts only one tester
+
+    std::string what = path.substr(path.find_last_of("\\/") + 1) + (faultText.empty() ? "" : ", injected error: " + faultText);
+    note(TestStep::Info, "Flash sequence", what);
+    write("  Flash " + what);
+    FlashRunner r(plan, port, cfg);
+    r.fault = fault;
+    r.onLog = [this](const std::string& t) { if (t[0] == '[' || t.find("Injected error") != std::string::npos) write("    " + t); };
+    const double start = nowMs() / 1000;
+    size_t from;
+    { std::lock_guard l(rm_); from = (curTest_ >= 0 ? rep_.tests[curTest_].steps : rep_.other).size(); }
+    std::exception_ptr ex;
+    bool ok = false;
+    std::thread th([&] { ok = r.run(); post(Ev{Ev::FlashDone}); });
+    // Timers and message handlers of the script keep running meanwhile.
+    try { Wait w{Wait::Flash}; pump(Clock::now() + std::chrono::hours(24 * 365), &w); }
+    catch (...) { ex = std::current_exception(); r.stop(); }
+    th.join();
+    auto d = r.report();
+    for (auto& i : d.items) {
+        if (i.verdict == ReportItem::NotRun) continue;
+        note({start + i.start, TestStep::Info, "Flash step", i.title});
+        for (auto& l : i.log) {
+            l.t += start;
+            // A failed step of the sequence may be what the test expects, so it is no verdict here.
+            if (l.k == LogEntry::Pass) continue;
+            if (l.k == LogEntry::Fail) l.k = LogEntry::Warning, l.id = "Flash step failed";
+            note(l);
+        }
+    }
+    {
+        std::lock_guard l(rm_);
+        auto& v = curTest_ >= 0 ? rep_.tests[curTest_].steps : rep_.other;
+        std::stable_sort(v.begin() + std::min(from, v.size()), v.end(), [](auto& a, auto& b) { return a.t < b.t; });
+    }
+    if (ex) std::rethrow_exception(ex);
+    flashSid = r.failedSid;
+    int code = r.code;
+    std::string res = ok ? strf("finished, %zu bytes in %.1f s", r.sent.load(), d.duration) : d.error.substr(0, d.error.find(". The sequence was aborted"));
+    if (fault.kind && !r.faultDone) {
+        // Without this a test could pass although the ECU never saw the error.
+        code = -4;
+        res = "the injected error was never reached: " + res;
+    }
+    note(code ? TestStep::Warning : TestStep::Info, "Flash sequence", res);
+    write("  Flash " + res);
+    return code;
 }
 
 int Runtime::openUdp(const std::string& ip, uint16_t p) {

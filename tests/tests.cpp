@@ -371,6 +371,119 @@ static void flashAbort() {
     remove(bin.c_str());
 }
 
+// Flash sequences with injected errors, started from CAPL.
+static void flashFaults(const std::string& ex) {
+    std::string err, dir = tmp(), seq = dir + ".flash", bin = dir + ".bin", can = dir + "_f.can";
+    auto base = [](const std::string& p) { return p.substr(p.find_last_of('\\') + 1); };
+    writeFile(bin, std::string(100, 'x'));
+    writeFile(seq, "file app " + base(bin) + " address=0x1000\ntimeout p2=600 p2ext=600\nsend 10 02\nsecurity 01 key=not\ndownload app\nsend 31 01 02 02 {crc32:app}\nsend 11 01\n");
+    FlashFault f;
+    CHECK(f.parse("", err) && f.kind == FlashFault::None);
+    CHECK(f.parse("Counter block=3 download=2", err) && f.kind == FlashFault::Counter && f.block == 3 && f.download == 2);
+    CHECK(f.parse("omit 31 01 FF 00", err) && f.req == Bytes({0x31, 1, 0xFF, 0}));
+    for (const char* s : {"foo", "counter blok=3", "counter block=0", "counter block", "crc block=1", "key nth=1", "omit", "omit 3G"}) { g_n++; if (f.parse(s, err)) g_bad++, printf("FAILED accepted: %s\n", s); }
+
+    std::string html;
+    const Dbc dbc;  // the program refers to it
+    auto script = [&](CanPort& port, const std::string& body, const Config& c = {}, int stopMs = 0) {
+        writeFile(can, body);
+        capl::Program p;
+        std::vector<capl::Diagnostic> m;
+        if (!capl::compile(can, dbc, capl::DiagDefs{}, p, m)) return m.empty() ? std::string("?") : m[0].text;
+        capl::Runtime rt(p, port, c);
+        std::string out;
+        rt.onWrite = [&](const std::string& s) { if (s.compare(0, 2, "  ")) out += s + "|"; };
+        std::thread t([&] { if (stopMs) std::this_thread::sleep_for(std::chrono::milliseconds(stopMs)), rt.stop(); });
+        rt.run(1);
+        t.join();
+        html = rt.report().html();
+        return out;
+    };
+    auto run1 = [&](const std::string& fault, std::function<std::vector<Bytes>(const Bytes&)> ecu, std::string* sids = nullptr) {
+        FakeEcu e(std::move(ecu));
+        auto o = script(e, "void MainTest() { int r; r = flashRun(\"" + base(seq) + "\", \"" + fault + "\"); write(\"%d %02X\", r, flashFailedService()); }");
+        if (sids) *sids = e.sids();
+        return o;
+    };
+    auto ecu = [](const Bytes& q) { return q[0] == 0x27 && q[1] == 1 ? std::vector<Bytes>{{0x67, 1, 0x11, 0x22}} : goodEcu(q); };
+    std::string s;
+    expect("no fault", run1("", ecu, &s), "0 00|");
+    expect("no fault, sent", s, "10 27 27 34 36 36 36 36 37 31 11 ");
+    // an ECU that accepts everything: the result must never look like a rejection
+    expect("counter accepted", run1("counter block=2", ecu), "0 00|");
+    expect("block skipped", run1("skip block=2", ecu, &s), "0 00|");
+    expect("block skipped, sent", s, "10 27 27 34 36 36 36 37 31 11 ");
+    expect("omit 37", run1("omit 37", ecu, &s), "0 00|");
+    expect("omit 37, sent", s, "10 27 27 34 36 36 36 36 31 11 ");
+    expect("omit 36", run1("omit 36", ecu, &s), "0 00|");
+    expect("omit 36, sent", s, "10 27 27 34 37 31 11 ");
+    expect("omit 27", run1("omit 27", ecu, &s), "0 00|");
+    expect("omit 27, sent", s, "10 34 36 36 36 36 37 31 11 ");
+    expect("stop", run1("stop block=2", ecu, &s), "-3 36|");
+    expect("stop, sent", s, "10 27 27 34 36 36 ");
+    // an error that is never sent is no result
+    expect("block not reached", run1("counter block=9", ecu), "-4 00|");
+    expect("download not reached", run1("stop download=2", ecu), "-4 00|");
+    expect("omit nothing", run1("omit 2E", ecu), "-4 00|");
+    expect("failed before", run1("counter block=2", [&](const Bytes& q) { return q[0] == 0x34 ? std::vector<Bytes>{{0x7F, 0x34, 0x73}} : ecu(q); }), "-4 34|");
+    // what is sent and what comes back
+    Bytes key, crc, blk;
+    auto spy = [&](const Bytes& q) {
+        if (q[0] == 0x27 && q[1] == 2) key = q;
+        if (q[0] == 0x31) crc = q;
+        if (q[0] == 0x36 && q[1] == 3) blk = q;
+        return ecu(q);
+    };
+    run1("key", spy);
+    CHECK(key == Bytes({0x27, 2, 0xEE, 0x22}));
+    run1("crc", spy);
+    uint32_t v = ~crc32((const uint8_t*)std::string(100, 'x').data(), 100);
+    CHECK(crc == Bytes({0x31, 1, 2, 2, (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v}));
+    run1("data block=3", spy);
+    CHECK(blk.size() == 34 && blk[2] == (uint8_t)~'x' && blk[3] == 'x');
+    expect("rejected", run1("counter block=2", [&](const Bytes& q) { return q[0] == 0x36 && q[1] == 3 ? std::vector<Bytes>{{0x7F, 0x36, 0x73}} : ecu(q); }), "115 36|");
+    expect("no response", run1("omit 27", [&](const Bytes& q) { return q[0] == 0x34 ? std::vector<Bytes>{} : ecu(q); }), "-1 34|");
+    CHECK(html.find("Injected error") != std::string::npos && html.find("RequestDownload") != std::string::npos);
+    // the helpers must fail a test when the ECU accepts the error
+    std::string helpers;
+    CHECK(readFile(ex + "/helpers.cin", helpers));
+    {
+        FakeEcu e(ecu);
+        std::string call = "expectFlash(\"" + base(seq) + "\", \"";
+        auto o = script(e, helpers + "variables { byte w[4] = {0x2E, 1, 2, 3}; } testcase A() { " + call + "counter block=2\", 0x36, 0x73); } testcase B() { expectNrc(w, 4, 0x33, \"x\"); } testcase C() { " + call + "stop block=2\", 0x36, -3); " + call + "\", 0, 0); expectNrc(w, 4, 0x33, \"x\"); }");
+        for (const char* n : {"A: FAILED", "B: FAILED", "C: FAILED"}) CHECK(o.find(n) != std::string::npos);
+    }
+    {   // timers keep running, a slow ECU does not block the script; user stop ends it soon
+        auto slow = [&](const Bytes& q) { if (q[0] == 0x31) std::this_thread::sleep_for(std::chrono::milliseconds(300)); return ecu(q); };
+        const std::string v = "variables { msTimer t; int n; } on timer t { n++; setTimer(t, 20); } ";
+        FakeEcu e(slow);
+        expect("timers", script(e, v + "testcase A() { setTimer(t, 20); flashRun(\"" + base(seq) + "\"); if (n < 3) testStepFail(\"n\", \"%d\", n); }").substr(0, 21), "Test case A|A: passed");
+        FakeEcu d([](const Bytes&) { return std::vector<Bytes>{}; });
+        writeFile(seq, "send 10 02 p2=60000\n");
+        auto t0 = Clock::now();
+        auto o = script(d, "testcase A() { flashRun(\"" + base(seq) + "\"); } testcase B() { write(\"not reached\"); }", {}, 300);
+        CHECK(Clock::now() - t0 < std::chrono::seconds(5) && o.find("A: FAILED") != std::string::npos && o.find("reached") == std::string::npos);
+        CHECK(html.find("Stopped by user") != std::string::npos);
+        expect("missing file", script(d, "void MainTest() { flashRun(\"nothere.flash\"); }").substr(0, 53), "Runtime error at line 1: flashRun: Cannot open " + can.substr(0, 6));
+        CHECK(script(d, "void MainTest() { flashRun(\"" + base(seq) + "\", \"foo\"); }").find("unknown error 'foo'") != std::string::npos);
+    }
+    {   // DoIP, with diagnostics of the script before and after
+        DoipSimServer srv(13496);
+        CHECK(srv.ok());
+        Config c;
+        c.doip = true;
+        c.ip.port = 13496;
+        NullPort np;
+        std::string q = ex + "/flash/demo.flash";
+        std::replace(q.begin(), q.end(), '\\', '/');
+        auto o = script(np, helpers + "variables { byte r[3] = {0x22, 0xF1, 0x90}; byte a[64]; } "
+            "testcase A() { if (udsRaw(r, 3, a) != 20) testStepFail(\"1\", \"\"); expectFlash(\"" + q + "\", \"counter block=2 download=2\", 0x36, 0x73); expectFlash(\"" + q + "\", \"\", 0, 0); if (udsRaw(r, 3, a) != 20) testStepFail(\"2\", \"\"); }", c);
+        g_n++;
+        if (o.find("A: passed") == std::string::npos) g_bad++, printf("FAILED DoIP: %s\n", o.c_str());
+    }
+    for (auto& p : {seq, bin, can}) remove(p.c_str());
+}
+
 // The reports must show what was sent and received, and when.
 static void reports() {
     using K = LogEntry;
@@ -798,6 +911,7 @@ int main(int argc, char** argv) {
     else if (g == "flash_abort") flashAbort();
     else if (g == "reports") reports();
     else if (g == "decode") decode();
+    else if (g == "flash_faults") flashFaults(argv[2]);
     else if (g == "traffic_log") trafficLog(argv[2]);
     else if (g == "flash_demo") flashDemo(argv[2]);
     else if (g == "vector") {

@@ -33,3 +33,31 @@ void udsSend(char text[], char step[], byte expectedSid)
   if (udsRaw(data, 2, resp) > 0 && resp[0] == expectedSid) testStepPass(step, "%s accepted", text);
   else testStepFail(step, "%s rejected", text);
 }
+
+// Sends a request that the ECU must reject with exactly this NRC.
+void expectNrc(byte data[], long len, byte nrc, char what[])
+{
+  byte resp[64];
+  long n;
+  n = udsRaw(data, len, resp);
+  if (n <= 0) testStepFail(what, "No response, expected NRC 0x%02X", nrc);
+  else if (n >= 3 && resp[0] == 0x7F && resp[2] == nrc) testStepPass(what, "NRC 0x%02X as expected", nrc);
+  else if (resp[0] == 0x7F) testStepFail(what, "NRC 0x%02X, expected 0x%02X", resp[2], nrc);
+  else testStepFail(what, "Accepted by the ECU, expected NRC 0x%02X", nrc);
+}
+
+// Runs a .flash sequence with an injected error ("" = none) and checks how it ends.
+// service: the service that must fail, result: 0 = finished, >0 = NRC, -1 = no response,
+// -2 = unexpected response content, -3 = stopped by "stop"
+void expectFlash(char file[], char fault[], int service, int result)
+{
+  int r;
+  r = flashRun(file, fault);
+  if (r == result && flashFailedService() == service)
+  {
+    if (r == 0) testStepPass("flash", "Sequence finished");
+    else if (r > 0) testStepPass("flash", "Service %02X rejected with NRC 0x%02X as expected", service, r);
+    else testStepPass("flash", "Sequence ended at service %02X with result %d as expected", service, r);
+  }
+  else testStepFail("flash", "Result %d at service %02X, expected %d at service %02X", r, flashFailedService(), result, service);
+}

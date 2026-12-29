@@ -104,7 +104,7 @@ struct Log {
         c.Begin((int)l.size());
         while (c.Step()) for (int i = c.DisplayStart; i < c.DisplayEnd; i++) {
             const std::string& s = l[i];
-            bool bad = s.find("FAIL") != std::string::npos || s.find("rror") != std::string::npos || s.find("< Negative") != std::string::npos || s.find("< No response (P2") != std::string::npos || s.find("< No final") != std::string::npos;
+            bool bad = s.find("FAIL") != std::string::npos || (s.find("rror") != std::string::npos && s.find("njected error") == std::string::npos) || s.find("< Negative") != std::string::npos || s.find("< No response (P2") != std::string::npos || s.find("< No final") != std::string::npos;
             bool good = s.find("PASS ") != std::string::npos || s.find(": passed") != std::string::npos || s.find("< Positive") != std::string::npos;
             if (bad) ImGui::PushStyleColor(ImGuiCol_Text, ui::red);
             else if (good) ImGui::PushStyleColor(ImGuiCol_Text, ui::green);

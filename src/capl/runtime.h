@@ -48,7 +48,7 @@ public:
 
     // ---- used by the VM and the builtins ----
     struct Wait {
-        enum K { None, Time, Message, DiagSent, DiagResp, Signal } k = None;
+        enum K { None, Time, Message, DiagSent, DiagResp, Signal, Flash } k = None;
         uint32_t id = 0;
         bool any = false;
         int msg = 0, sig = 0;
@@ -87,6 +87,8 @@ public:
     std::map<uint32_t, DiagState> diag;
     void diagSend(uint32_t off);
     std::unique_ptr<UdsClient>& uds(std::string& err);
+    int flash(const std::string& file, const std::string& fault);  // runs a .flash sequence, see FlashRunner::code
+    int flashSid = 0;                                              // service that failed in the last one
     std::map<int, std::unique_ptr<NetSocket>> udp;
     struct UdpWait { Value buf; };
     std::map<int, UdpWait> udpRx;
@@ -103,7 +105,7 @@ public:
     std::map<int, std::pair<std::array<uint8_t, 64>, bool>> sigData;
 
 private:
-    struct Ev { enum K { Frame, Key, DiagSent, DiagDone, Udp } k; CanFrame f; int i = 0; UdsResponse r; uint32_t addr = 0; uint64_t seq = 0; Bytes data; std::string ip; uint16_t port = 0; };
+    struct Ev { enum K { Frame, Key, DiagSent, DiagDone, Udp, FlashDone } k; CanFrame f; int i = 0; UdsResponse r; uint32_t addr = 0; uint64_t seq = 0; Bytes data; std::string ip; uint16_t port = 0; };
     void post(Ev e);
     bool pump(Clock::time_point until, Wait* w);  // true when the wait condition was met
     void dispatch(Ev& e, Wait* w);
@@ -115,6 +117,7 @@ private:
     void exec(int pc, size_t base);
     void runTest(int func);
     void diagWorker();
+    void closeDiag();
     void push(Value v) { if (sp_ >= stack_.size()) fail("Stack overflow (endless recursion?)"); stack_[sp_++] = v; }
 
     uint64_t t0_ = 0;
